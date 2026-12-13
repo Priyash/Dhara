@@ -543,6 +543,7 @@ function flattenSeasons(seasons = []) {
       duration:     ep.duration || '',
       bunnyVideoId: ep.bunnyVideoId || '',
       subtitleUrl:  ep.subtitleUrl || '',
+      subtitles:    Array.isArray(ep.subtitles) ? ep.subtitles : [],
       viewCount:    ep.viewCount || 0,
     }))
   )
@@ -567,6 +568,7 @@ function regroupEpisodes(episodes, seasonMeta = []) {
         duration:     ep.duration.trim(),
         bunnyVideoId: ep.bunnyVideoId?.trim() || '',
         subtitleUrl:  ep.subtitleUrl?.trim() || '',
+        subtitles:    Array.isArray(ep.subtitles) ? ep.subtitles : [],   // extra languages, kept as-is
         viewCount:    ep.viewCount || 0,
       })),
     }))
@@ -728,6 +730,7 @@ export default function Admin() {
   const [mapVideoError, setMapVideoError]     = useState('')
   const [file, setFile]                       = useState(null)
   const [subtitleFile, setSubtitleFile]       = useState(null)
+  const [subtitleLang, setSubtitleLang]       = useState('')   // '' = primary track in the title's own language
   const subtitleInputRef                      = useRef(null)
   const [busy, setBusy]                       = useState(false)
   const [notice, setNotice]                   = useState('')
@@ -2064,6 +2067,7 @@ export default function Admin() {
     setNotice(''); setError(''); setBusy(true)
     const fileToUpload = file
     const subtitleToUpload = subtitleFile
+    const subtitleLangToSet = subtitleLang
     const subtitleTargetId = selectedContentId
     const subtitleSeasonNumber  = isSeries ? Number(seasonNumber)  : null
     const subtitleEpisodeNumber = isSeries ? Number(episodeNumber) : null
@@ -2099,6 +2103,7 @@ export default function Admin() {
         attachSubtitle(subtitleTargetId, subtitleToUpload, {
           seasonNumber:  subtitleSeasonNumber,
           episodeNumber: subtitleEpisodeNumber,
+          lang:          subtitleLangToSet,
         })
       }
     } catch (err) {
@@ -2109,10 +2114,10 @@ export default function Admin() {
 
   // Subtitle files are tiny text, so this skips the activeUploads progress
   // pipeline entirely: upload straight to Cloudinary, then a single PATCH.
-  async function attachSubtitle(contentId, file, { seasonNumber, episodeNumber } = {}) {
+  async function attachSubtitle(contentId, file, { seasonNumber, episodeNumber, lang = '' } = {}) {
     try {
       const url = await uploadToCloudinary(file, { folder: 'dhara/subtitles', resourceType: 'raw' })
-      await setContentSubtitle(contentId, { subtitleUrl: url, seasonNumber, episodeNumber })
+      await setContentSubtitle(contentId, { subtitleUrl: url, seasonNumber, episodeNumber, ...(lang ? { lang } : {}) })
       showToast({ type: 'success', message: 'Subtitle attached.' })
       loadData()
     } catch (err) {
@@ -3369,6 +3374,17 @@ export default function Admin() {
                           onChange={(e) => handleSubtitleFileChange(e.target.files?.[0] || null)}
                         />
                       </div>
+                      {subtitleFile && (
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, fontSize: 12 }}>
+                          Subtitle language
+                          <select value={subtitleLang} onChange={(e) => setSubtitleLang(e.target.value)} className={styles.input} style={{ width: 'auto', padding: '4px 8px' }}>
+                            <option value="">Same as audio (primary)</option>
+                            <option value="en">English</option>
+                            <option value="bn">Bengali</option>
+                            <option value="hi">Hindi</option>
+                          </select>
+                        </label>
+                      )}
                     </div>
                   ) : (
                     <p style={{ fontSize: 11, color: 'var(--color-text-dim)', margin: '10px 0 0' }}>

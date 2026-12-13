@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { createHash, randomUUID } from 'crypto'
+import { randomUUID } from 'crypto'
 import { createRequire } from 'module'
 import { Types } from 'mongoose'
 import rateLimit from 'express-rate-limit'
@@ -13,6 +13,8 @@ import { ThumbnailVariant } from '../models/ThumbnailVariant.js'
 import { requireAuth, requireSubscription } from '../middleware/auth.js'
 import { withCache } from '../config/cache.js'
 import { getPlanLimits, getPlanTier } from '../config/planLimits.js'
+import { signedHlsUrl, signedFileUrl } from '../services/bunnyToken.js'
+import { isReplaceableSessionId, buildEpisodeThumbs, progressForContent } from './content.helpers.js'
 
 const viewRateLimit = rateLimit({
   windowMs:        60 * 60 * 1000,
@@ -56,11 +58,11 @@ const router = Router()
 
 /**
  * Builds a Bunny CDN HLS URL.
- * For premium content, appends a token signed with SHA-256 (Bunny Token Auth).
  *
- * Token formula (official Bunny spec):
- *   token = base64url( SHA256( TokenAuthKey + urlPath + expires ) )
- *   URL   = https://{pullZone}{path}?token={token}&expires={unix}
+ * When a token-auth key is configured the URL carries a path-based directory
+ * token covering /{videoId}/ (see services/bunnyToken.js). A query-string token
+ * only covers playlist.m3u8 itself, so rendition and segment requests 403 once
+ * Token Authentication is enabled on the pull zone.
  *
  * Enable Token Authentication on the pull zone in the Bunny dashboard first.
  */
@@ -82,18 +84,8 @@ function buildHlsUrl(videoId, { requireSigned = false } = {}) {
 
   // Always sign when a key is configured. If Token Authentication is enabled on
   // the pull zone, EVERY request (free, premium, trailers) must carry a valid
-  // token or the CDN returns 403 — that's what breaks "free" titles when token
-  // auth is turned on. Signing is harmless when token auth is off: the CDN
-  // simply ignores the token.
-  const expires = Math.floor(Date.now() / 1000) + 3600  // 1-hour window
-  const token = createHash('sha256')
-    .update(key + path + expires)
-    .digest('base64')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=/g, '')
-
-  return `${base}?token=${token}&expires=${expires}`
+  // token or the CDN returns 403. Signing is harmless when token auth is off.
+  return signedHlsUrl({ host: pullZone, videoId, key })
 }
 
 /**
@@ -117,14 +109,7 @@ function buildMp4Url(videoId, sign, maxQualityHeight) {
   const key = process.env.BUNNY_CDN_TOKEN_AUTH_KEY
   if (!key) return base   // dev: serve unsigned (same behaviour as HLS)
 
-  const expires = Math.floor(Date.now() / 1000) + 3600
-  const token = createHash('sha256')
-    .update(key + path + expires)
-    .digest('base64')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=/g, '')
-  return `${base}?token=${token}&expires=${expires}`
+  return signedFileUrl({ host: pullZone, path, key })
 }
 
 // Never send video GUIDs to public endpoints
@@ -407,6 +392,44 @@ router.get('/:id', withCache(300), async (req, res, next) => {
 })
 
 /**
+ * GET /api/content/:id/watch-state
+ * Auth required. Per-viewer data the watch page needs alongside the (cached,
+ * public) title: watch progress for each episode, the viewer's own rating, and
+ * signed Bunny thumbnails for the episode list.
+ */
+router.get('/:id/watch-state', requireAuth, async (req, res, next) => {
+  try {
+    if (!Types.ObjectId.isValid(req.params.id)) return res.status(404).json({ error: 'Content not found' })
+
+    const [item, me, rating] = await Promise.all([
+      Content.findOne({ _id: req.params.id, isDeleted: { $ne: true } })
+        .select('bunnyVideoId creatorId isPublished submissionStatus seasons.number seasons.episodes.number seasons.episodes.bunnyVideoId')
+        .lean(),
+      User.findById(req.user._id).select('watchProgress').lean(),
+      UserRating.findOne({ userId: req.user._id, contentId: req.params.id }).select('score').lean(),
+    ])
+    const isOwn    = item?.creatorId && String(item.creatorId) === String(req.user._id)
+    const isHidden = item && (!item.isPublished || ['pending', 'rejected'].includes(item.submissionStatus))
+    if (!item || (isHidden && !isOwn)) return res.status(404).json({ error: 'Content not found' })
+
+    const pullZone = process.env.BUNNY_CDN_PULL_ZONE
+    const key      = process.env.BUNNY_CDN_TOKEN_AUTH_KEY
+    const sign = pullZone
+      ? (path) => (key ? signedFileUrl({ host: pullZone, path, key }) : `https://${pullZone}${path}`)
+      : null
+
+    res.set('Cache-Control', 'private, no-store')
+    res.json({
+      progress:      progressForContent(me?.watchProgress, req.params.id),
+      userScore:     rating?.score ?? null,
+      episodeThumbs: sign ? buildEpisodeThumbs(item, sign) : {},
+    })
+  } catch (err) {
+    next(err)
+  }
+})
+
+/**
  * GET /api/content/:id/stream
  * Auth required. Premium also requires active subscription.
  * Returns signed HLS URL for premium, unsigned for free.
@@ -465,7 +488,15 @@ router.get('/:id/stream', requireAuth, streamRateLimit, async (req, res, next) =
         return res.status(403).json({ error: 'Active subscription required', code: 'SUBSCRIPTION_REQUIRED' })
       }
 
-      // Count streams active in the last 90 s (2× heartbeat interval as tolerance)
+      // The client passes the session it is leaving (page refresh, next episode)
+      // so it doesn't count against its own limit. Only the caller's own
+      // session can be replaced.
+      const replaceId = typeof req.query.replace === 'string' ? req.query.replace : ''
+      if (isReplaceableSessionId(replaceId)) {
+        await ActiveStream.deleteOne({ sessionId: replaceId, userId: req.user._id })
+      }
+
+      // Count streams active in the last 90 s (1.5× the 60 s heartbeat interval)
       const activeCount = await ActiveStream.countDocuments({
         userId:          req.user._id,
         lastHeartbeatAt: { $gt: new Date(Date.now() - 90_000) },

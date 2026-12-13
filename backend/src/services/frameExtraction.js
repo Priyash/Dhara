@@ -24,7 +24,7 @@ import { mkdtemp, rm }      from 'node:fs/promises'
 import { tmpdir }           from 'node:os'
 import { join }             from 'node:path'
 import { createRequire }    from 'node:module'
-import { createHash }       from 'node:crypto'
+import { signedFileUrl }    from './bunnyToken.js'
 import { cloudinary }       from '../config/cloudinary.js'
 import { ThumbnailVariant } from '../models/ThumbnailVariant.js'
 
@@ -90,19 +90,15 @@ export function evenTimestamps(durationSecs, count) {
 
 /**
  * Signs a Bunny CDN path with the same token-auth scheme the streaming routes
- * use (token = base64url(SHA256(key + path + expires))). Required when the pull
- * zone has Token Authentication enabled — otherwise the MP4 returns 403 and
- * ffmpeg silently gets nothing. Returns an unsigned URL when no key is set (dev).
+ * use (services/bunnyToken.js). Required when the pull zone has Token
+ * Authentication enabled — otherwise the MP4 returns 403 and ffmpeg silently
+ * gets nothing. Returns an unsigned URL when no key is set (dev).
  */
 function signBunnyUrl(path) {
   const pullZone = process.env.BUNNY_CDN_PULL_ZONE
-  const base     = `https://${pullZone}${path}`
   const key      = process.env.BUNNY_CDN_TOKEN_AUTH_KEY
-  if (!key) return base
-  const expires = Math.floor(Date.now() / 1000) + 3600
-  const token = createHash('sha256').update(key + path + expires).digest('base64')
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '')
-  return `${base}?token=${token}&expires=${expires}`
+  if (!key) return `https://${pullZone}${path}`
+  return signedFileUrl({ host: pullZone, path, key, ttlSeconds: 3600 })
 }
 
 /** Builds a (token-signed) Bunny MP4-fallback URL for a video GUID + resolution, or null if the CDN isn't configured. */

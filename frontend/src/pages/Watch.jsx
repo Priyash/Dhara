@@ -1,20 +1,32 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, List, Crown, Lock, MailCheck, Star, Play, SkipForward, VideoOff, RotateCcw } from 'lucide-react'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { ArrowLeft, Crown, Lock, MailCheck, Star, Play, VideoOff, RotateCcw } from 'lucide-react'
 import VideoPlayer from '../components/VideoPlayer'
 import PosterCard from '../components/PosterCard'
-import { fetchContentById, fetchStreamUrl, saveWatchProgress, recordView, fetchContent, rateContent, recordInteractionEvent, getShownVariant, sendStreamHeartbeat, endStreamSession } from '../services/api'
+import TitleBlock from '../components/watch/TitleBlock'
+import EpisodeList from '../components/watch/EpisodeList'
+import { WatchSkeleton, WatchError } from '../components/watch/WatchStates'
+import { episodeProgress, shareUrlFor } from '../components/watch/watchUtils'
+import parts from '../components/watch/WatchParts.module.css'
+import { fetchContentById, fetchStreamUrl, saveWatchProgress, recordView, fetchContent, rateContent, recordInteractionEvent, getShownVariant, sendStreamHeartbeat, endStreamSession, fetchWatchState, addToWatchlist, removeFromWatchlist } from '../services/api'
+import { useMediaQuery } from '../hooks/useMediaQuery'
+import { buildSubtitleTracks } from '../utils/subtitles'
 import { useStore } from '../store/useStore'
 import { cloudinaryTransform } from '../services/cloudinary'
 import styles from './Watch.module.css'
+import { readStoredStreamSession, storeStreamSession, clearStreamSession } from '../utils/streamSession'
+import { progressId, progressKey, readLocalProgress, seedLocalProgress, findProgress, pickStartEpisode } from '../utils/progress'
 
-function formatTime(secs) {
-  if (!secs || !isFinite(secs)) return ''
-  const h = Math.floor(secs / 3600)
-  const m = Math.floor((secs % 3600) / 60)
-  const s = Math.floor(secs % 60).toString().padStart(2, '0')
-  return h > 0 ? `${h}:${m.toString().padStart(2, '0')}:${s}` : `${m}:${s}`
+const WATCH_STATE_WAIT_MS = 2500
+
+/** Stream errors the page explains differently. */
+function describeStreamError(err) {
+  const msg = err?.message || ''
+  if (msg.includes('TOO_MANY_STREAMS') || msg.includes('concurrent stream')) return { kind: 'screens', message: msg }
+  if (err instanceof TypeError || !navigator.onLine) return { kind: 'offline', message: 'Check your connection and try again.' }
+  return { kind: 'generic', message: 'We couldn\'t start this video. Please try again in a moment.' }
 }
+
 
 
 function stripExtension(name = '') {
@@ -24,8 +36,9 @@ function stripExtension(name = '') {
 export default function Watch() {
   const { id }   = useParams()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const { isLoggedIn, isSubscribed, user, openPaywall, openVerifyEmailGate, openAuth, openItem, authLoading,
-          subscriptionStatus, subscriptionPlan, trialEndsAt, graceEndsAt } = useStore()
+          subscriptionStatus, trialEndsAt, graceEndsAt, refreshProfile } = useStore()
 
   const [content,        setContent]       = useState(null)
   const [hlsUrl,           setHlsUrl]          = useState(null)
@@ -34,28 +47,36 @@ export default function Watch() {
   const [maxQualityHeight, setMaxQualityHeight] = useState(null)
   const [activeSeason,     setActiveSeason]     = useState(0)  // index into content.seasons[]
   const [activeEp,         setActiveEp]         = useState(0)  // index into current season's episodes[]
-  const [streamTier,       setStreamTier]       = useState(null)
-  const [showList,         setShowList]         = useState(false)
+  const [, setStreamTier]                        = useState(null)
   const [loading,          setLoading]          = useState(true)
-  const [contentError,     setContentError]     = useState(null)
-  const [streamError,      setStreamError]      = useState(null)
+  const [contentError,     setContentError]     = useState(null)   // null | 'notfound' | 'offline'
+  const [streamError,      setStreamError]      = useState(null)   // null | { kind, message }
   const [related,        setRelated]       = useState([])
-  const [resumePos,      setResumePos]     = useState(null)
+  const [loadAttempt,    setLoadAttempt]   = useState(0)
+  const [streamAttempt,  setStreamAttempt] = useState(0)
+  // The first episode to play is chosen once per title, after the viewer's
+  // progress is known (or has taken too long), so the stream starts only once.
+  const [watchStateReady, setWatchStateReady] = useState(false)
+  const [startResolved,   setStartResolved]   = useState(false)
   const [theaterMode,    setTheaterMode]   = useState(false)
   const [showEndCard,    setShowEndCard]   = useState(false)
+  const [watchState,     setWatchState]    = useState({ progress: [], userScore: null, episodeThumbs: {} })
+  const [note,           setNote]          = useState('')   // short status under the actions
+  // Desktop shows episodes / related titles in a right rail beside the player
+  const wideLayout = useMediaQuery('(min-width: 1100px)')
+  const phone      = useMediaQuery('(max-width: 767px)')
   // Tracks which content+episode sessions have already had their view recorded
   // this mount. Key: `${id}-${episodeIndex}`. Prevents double-counting on re-renders.
   const viewRecordedRef = useRef(new Set())
   const milestoneRef = useRef(new Set())
 
-  // ── Player lock ───────────────────────────────────────────────────────────────
-  // While the video is actively playing, the player is pinned and page scroll is
-  // locked (via the body.video-playing class) so it stays put in windowed and
-  // theatre mode instead of scrolling out of view. Pausing releases the lock so
-  // the description / episode list below can be browsed; native fullscreen
-  // handles its own locking.
+  // ── Playing state ─────────────────────────────────────────────────────────────
+  // The page scrolls freely while a video plays: on phones the player is sticky
+  // at the top, on desktop the rail stays beside it. In theater mode and on
+  // phones the navbar slides away while playing (body.video-playing).
   const playerWrapRef      = useRef(null)
   const [playerPlaying,    setPlayerPlaying] = useState(false)
+  const immersive = theaterMode || phone
 
   // Reset on a new video load (hlsUrl changes) or season/episode switch
   useEffect(() => {
@@ -63,18 +84,9 @@ export default function Watch() {
     setShowEndCard(false)
   }, [hlsUrl])
 
-  // Pin the player + lock scroll while playing; release on pause/stop
   useEffect(() => {
-    const el = playerWrapRef.current
-    if (playerPlaying) {
-      el?.classList.add(styles.playerWrapLocked)
-      el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-      document.body.classList.add('video-playing')
-    } else {
-      el?.classList.remove(styles.playerWrapLocked)
-      document.body.classList.remove('video-playing')
-    }
-  }, [playerPlaying])
+    document.body.classList.toggle('video-playing', playerPlaying && immersive)
+  }, [playerPlaying, immersive])
 
   // Always clean up the body class on unmount
   useEffect(() => () => { document.body.classList.remove('video-playing') }, [])
@@ -83,7 +95,10 @@ export default function Watch() {
     setLoading(true)
     setRelated([])
     setStreamError(null)
-    setResumePos(null)
+    setContentError(null)
+    setStartResolved(false)
+    setWatchStateReady(false)
+    setWatchState({ progress: [], userScore: null, episodeThumbs: {} })
     fetchContentById(id)
       .then((c) => {
         setContent(c)
@@ -95,33 +110,61 @@ export default function Watch() {
           })
           .catch(() => {})
       })
-      .catch(() => setContentError('This title could not be found.'))
+      .catch((err) => setContentError(err instanceof TypeError || !navigator.onLine ? 'offline' : 'notfound'))
       .finally(() => setLoading(false))
-  }, [id])
+  }, [id, loadAttempt])
 
-  // Pre-populate localStorage from server-side watch progress for cross-device resume
+  // Per-viewer data: episode progress, own rating, episode thumbnails.
+  // Refreshed on every episode switch so watched bars stay current.
   useEffect(() => {
-    if (!content || !user?.watchProgress) return
-    const seasons    = content.seasons || []
-    const curSeason  = seasons[activeSeason] ?? null
-    const epNum      = curSeason?.episodes?.length > 0 ? (curSeason.episodes[activeEp]?.number ?? null) : null
-    const seNum      = curSeason?.number ?? null
-    const saved = user.watchProgress.find(
-      (p) => String(p.contentId) === id && (p.seasonNumber ?? null) === seNum && (p.episodeNumber ?? null) === epNum
-    )
-    if (!saved || saved.positionSecs < 30) return
+    if (authLoading) return
+    if (!isLoggedIn) { setWatchStateReady(true); return }
+    let cancelled = false
+    const giveUp = setTimeout(() => { if (!cancelled) setWatchStateReady(true) }, WATCH_STATE_WAIT_MS)
+    fetchWatchState(id)
+      .then((ws) => {
+        if (cancelled) return
+        setWatchState({ progress: ws.progress || [], userScore: ws.userScore ?? null, episodeThumbs: ws.episodeThumbs || {} })
+      })
+      .catch(() => {})
+      .finally(() => { clearTimeout(giveUp); if (!cancelled) setWatchStateReady(true) })
+    return () => { cancelled = true; clearTimeout(giveUp) }
+  }, [id, isLoggedIn, authLoading, activeSeason, activeEp])
 
-    const key   = `dhara_progress_${id}`
-    const local = parseFloat(localStorage.getItem(key) || '0')
-    if (saved.positionSecs > local) {
-      localStorage.setItem(key, String(saved.positionSecs))
-      if (saved.durationSecs) localStorage.setItem(`${key}_dur`, String(saved.durationSecs))
-    }
-    setResumePos(saved.positionSecs)
-  }, [content, user, id, activeEp])
+  // Choose where to start: the episode in the link (?s=&e=), otherwise the one
+  // the viewer was in the middle of (or the next after one they finished).
+  // Server progress is copied to this device so playback resumes in place.
+  useEffect(() => {
+    if (!content || !watchStateReady || startResolved) return
+    const seasons = content.seasons || []
+    const sq = Number(searchParams.get('s')), eq = Number(searchParams.get('e'))
+    const qsi = seasons.findIndex((x) => x.number === sq)
+    const qei = qsi >= 0 ? (seasons[qsi].episodes || []).findIndex((x) => x.number === eq) : -1
+    const start = qsi >= 0 && qei >= 0
+      ? { seasonIndex: qsi, episodeIndex: qei }
+      : pickStartEpisode(seasons, watchState.progress)
+    const sNum = seasons[start.seasonIndex]?.number ?? null
+    const eNum = seasons[start.seasonIndex]?.episodes?.[start.episodeIndex]?.number ?? null
+    seedLocalProgress(progressKey(id, sNum, eNum), findProgress(watchState.progress, sNum, eNum))
+    setActiveSeason(start.seasonIndex)
+    setActiveEp(start.episodeIndex)
+    setStartResolved(true)
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- decided once per title
+  }, [content, watchStateReady, startResolved])
+
+  // Applies a /stream response. The session id is also kept in sessionStorage
+  // so a page refresh can hand it back as `replace` (see utils/streamSession).
+  const applyStream = useCallback(({ hlsUrl: url, mp4Url: m4u, sessionId: sid, maxQualityHeight: mqh, tier: t }) => {
+    setMaxQualityHeight(mqh ?? null)
+    setStreamTier(t ?? null)
+    setMp4Url(m4u ?? null)
+    setHlsUrl(url)
+    setSessionId(sid ?? null)
+    storeStreamSession(sid ?? null)
+  }, [])
 
   useEffect(() => {
-    if (!content || !isLoggedIn) return
+    if (!content || !isLoggedIn || !startResolved) return
     if (!user?.emailVerified) return
 
     const seasons       = content.seasons || []
@@ -137,22 +180,10 @@ export default function Watch() {
     setMp4Url(null)
     setSessionId(null)
     setStreamError(null)
-    fetchStreamUrl(id, epNumber, seNumber)
-      .then(({ hlsUrl, mp4Url: m4u, sessionId: sid, maxQualityHeight: mqh, tier: t }) => {
-        setHlsUrl(hlsUrl)
-        setMp4Url(m4u ?? null)
-        setSessionId(sid ?? null)
-        setMaxQualityHeight(mqh ?? null)
-        setStreamTier(t ?? null)
-      })
-      .catch((err) => {
-        if (err.message?.includes('TOO_MANY_STREAMS') || err.message?.includes('concurrent stream')) {
-          setStreamError(err.message)
-        } else {
-          setStreamError('Video temporarily unavailable · We\'re working on it')
-        }
-      })
-  }, [content, id, activeSeason, activeEp, isLoggedIn, isSubscribed, user?.emailVerified])
+    fetchStreamUrl(id, epNumber, seNumber, readStoredStreamSession())
+      .then(applyStream)
+      .catch((err) => setStreamError(describeStreamError(err)))
+  }, [content, id, activeSeason, activeEp, isLoggedIn, isSubscribed, user?.emailVerified, applyStream, startResolved, streamAttempt])
 
   // Heartbeat: keeps the stream session alive while the player is open.
   // 60s interval (up from 30s): at 50K concurrent viewers this halves the heartbeat
@@ -165,6 +196,7 @@ export default function Watch() {
     }, 60_000)
     return () => {
       clearInterval(interval)
+      clearStreamSession(sessionId)
       endStreamSession(sessionId).catch(() => {})
     }
   }, [sessionId])
@@ -173,7 +205,6 @@ export default function Watch() {
   useEffect(() => {
     if (!hlsUrl || !isLoggedIn) return
 
-    const STORAGE_KEY = `dhara_progress_${id}`
     const sessionKey = `${id}-${activeSeason}-${activeEp}`
     const milestones = milestoneRef.current
     const eventKey = (name) => `${sessionKey}:${name}`
@@ -181,6 +212,7 @@ export default function Watch() {
     const curSeason = seasons[activeSeason] ?? null
     const seNumber  = curSeason?.number ?? null
     const epNumber  = curSeason?.episodes?.length > 0 ? (curSeason.episodes[activeEp]?.number ?? null) : null
+    const STORAGE_KEY = progressKey(id, seNumber, epNumber)
 
     const send = (eventType, extra = {}) => {
       const key = eventKey(eventType)
@@ -202,8 +234,7 @@ export default function Watch() {
     send('play')
 
     const readProgress = () => {
-      const positionSecs = parseFloat(localStorage.getItem(STORAGE_KEY) || '0')
-      const durationSecs = parseFloat(localStorage.getItem(`${STORAGE_KEY}_dur`) || '0')
+      const { positionSecs, durationSecs } = readLocalProgress(STORAGE_KEY)
       const percent = durationSecs > 0 ? Math.min(1, positionSecs / durationSecs) : 0
       return { positionSecs, durationSecs, percent }
     }
@@ -235,24 +266,24 @@ export default function Watch() {
   useEffect(() => {
     if (!hlsUrl || !isLoggedIn) return
 
-    const STORAGE_KEY = `dhara_progress_${id}`
     const sessionKey  = `${id}-${activeSeason}-${activeEp}`
     const VIEW_THRESHOLD_SECS = 30
+    const seasons   = content?.seasons || []
+    const curSeason = seasons[activeSeason] ?? null
+    const seNumber  = curSeason?.number ?? null
+    const epNumber  = curSeason?.episodes?.length > 0 ? (curSeason.episodes[activeEp]?.number ?? null) : null
+    const STORAGE_KEY = progressKey(id, seNumber, epNumber)
 
     if (viewRecordedRef.current.has(sessionKey)) return
 
     const poll = setInterval(() => {
-      const pos = parseFloat(localStorage.getItem(STORAGE_KEY) || '0')
+      const pos = readLocalProgress(STORAGE_KEY).positionSecs
       if (pos < VIEW_THRESHOLD_SECS) return
 
       clearInterval(poll)
       if (viewRecordedRef.current.has(sessionKey)) return
       viewRecordedRef.current.add(sessionKey)
 
-      const seasons   = content?.seasons || []
-      const curSeason = seasons[activeSeason] ?? null
-      const seNumber  = curSeason?.number ?? null
-      const epNumber  = curSeason?.episodes?.length > 0 ? (curSeason.episodes[activeEp]?.number ?? null) : null
       recordView(id, epNumber, Math.floor(pos), seNumber).catch(() => {})
     }, 5_000)
 
@@ -262,20 +293,21 @@ export default function Watch() {
   // Persist watch progress to backend every 30 s while playing
   useEffect(() => {
     if (!hlsUrl || !isLoggedIn) return
-    const STORAGE_KEY = `dhara_progress_${id}`
+    const seasons   = content?.seasons || []
+    const curSeason = seasons[activeSeason] ?? null
+    const seNumber  = curSeason?.number ?? null
+    const epNumber  = curSeason?.episodes?.length > 0 ? (curSeason.episodes[activeEp]?.number ?? null) : null
+    const STORAGE_KEY = progressKey(id, seNumber, epNumber)
 
     const tick = () => {
-      const pos = parseFloat(localStorage.getItem(STORAGE_KEY) || '0')
-      const dur = parseFloat(localStorage.getItem(`${STORAGE_KEY}_dur`) || '0')
+      const { positionSecs: pos, durationSecs: dur } = readLocalProgress(STORAGE_KEY)
       if (pos < 10) return
       // Don't save if within last 45 s — treat as finished, remove from continue-watching
       if (dur > 0 && pos > dur - 45) return
-      const seasons   = content?.seasons || []
-      const curSeason = seasons[activeSeason] ?? null
       saveWatchProgress({
         contentId:     id,
-        seasonNumber:  curSeason?.number ?? null,
-        episodeNumber: curSeason?.episodes?.length > 0 ? (curSeason.episodes[activeEp]?.number ?? null) : null,
+        seasonNumber:  seNumber,
+        episodeNumber: epNumber,
         positionSecs:  Math.floor(pos),
         durationSecs:  Math.floor(dur),
       }).catch(() => {})
@@ -284,15 +316,6 @@ export default function Watch() {
     const timer = setInterval(tick, 30_000)
     return () => { clearInterval(timer); tick() }  // flush final position on navigate-away
   }, [hlsUrl, isLoggedIn, id, activeSeason, activeEp, content])
-
-  const dismissResume = useCallback((startOver) => {
-    if (startOver) {
-      const key = `dhara_progress_${id}`
-      localStorage.removeItem(key)
-      localStorage.removeItem(`${key}_dur`)
-    }
-    setResumePos(null)
-  }, [id])
 
   // Show auth gate the moment Firebase resolves — don't wait for the content API.
   // Movie info and backdrop fill in once the fetch completes (state update re-renders).
@@ -357,8 +380,8 @@ export default function Watch() {
     )
   }
 
-  if (loading || authLoading) return <div className={styles.state}>Loading…</div>
-  if (contentError)           return <div className={styles.state}>{contentError}</div>
+  if (contentError)                      return <WatchError kind={contentError} onRetry={() => setLoadAttempt((n) => n + 1)} />
+  if (loading || authLoading || !content) return <WatchSkeleton />
 
   const cleanTitle    = stripExtension(content.title)
   const seasons       = content?.seasons || []
@@ -370,7 +393,6 @@ export default function Watch() {
     : cleanTitle
   const hasNextEp     = activeEp < episodes.length - 1
   const hasSeasons    = seasons.length > 0
-  const subtitleUrl   = activeEpisode ? activeEpisode.subtitleUrl : content.subtitleUrl
 
   const hasGenre  = content.genre?.length > 0
   const hasRating = content.rating > 0
@@ -518,8 +540,115 @@ export default function Watch() {
     )
   }
 
+  // ── Watch page (player + details) ─────────────────────────────────────────
+  const isLocked = (si, ei) => content.isPremium && !isSubscribed && !(si === 0 && ei === 0)
+  const selectEpisode = (si, ei) => {
+    if (isLocked(si, ei)) { openPaywall(); return }
+    const s = seasons[si], e = s?.episodes?.[ei]
+    if (!s || !e) return
+    // Resume where this episode was left, on this device or another
+    seedLocalProgress(progressKey(id, s.number, e.number), findProgress(watchState.progress, s.number, e.number))
+    setActiveSeason(si)
+    setActiveEp(ei)
+    setShowEndCard(false)
+    setSearchParams({ s: String(s.number), e: String(e.number) }, { replace: true })
+  }
+
+  const subtitleTracks = buildSubtitleTracks(activeEpisode || content, content.contentLanguage || 'Bengali')
+  const audioLanguage  = content.contentLanguage || 'Bengali'
+  const runtime        = activeEpisode?.duration || content.duration || ''
+  const inWatchlist    = Boolean(user?.watchlist?.includes(id))
+  const showRail       = wideLayout && !theaterMode
+  const backdropThumb  = content.backdropUrl || content.posterUrl || null
+  const playingId      = progressId(id, curSeason?.number ?? null, activeEpisode?.number ?? null)
+  const nextLocked     = hasNextEp && isLocked(activeSeason, activeEp + 1)
+
+  // The server accepts a rating after 5 minutes of watching; offer it from then.
+  const RATE_AFTER_SECS = 300
+  const canRate = watchState.userScore != null
+    || watchState.progress.some((p) => p.positionSecs >= RATE_AFTER_SECS)
+    || readLocalProgress(progressKey(id, curSeason?.number ?? null, activeEpisode?.number ?? null)).positionSecs >= RATE_AFTER_SECS
+
+  const toggleWatchlist = async () => {
+    const adding = !inWatchlist
+    try {
+      if (adding) await addToWatchlist(id)
+      else        await removeFromWatchlist(id)
+      await refreshProfile()
+      setNote(adding ? 'Saved to My List.' : 'Removed from My List.')
+    } catch {
+      setNote('Couldn’t update My List. Please try again.')
+    }
+  }
+
+  const rate = async (score) => {
+    const prev = watchState.userScore
+    setWatchState((ws) => ({ ...ws, userScore: score }))
+    try {
+      await rateContent(id, score)
+      setNote(`Thanks — you rated this ${score} of 5.`)
+    } catch (err) {
+      setWatchState((ws) => ({ ...ws, userScore: prev }))
+      setNote(err?.message || 'Couldn’t save your rating.')
+    }
+  }
+
+  const share = async () => {
+    const url = shareUrlFor(id, activeEpisode ? curSeason.number : null, activeEpisode?.number ?? null)
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: playerTitle, url })
+      } else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url)
+        setNote(activeEpisode ? 'Link to this episode copied.' : 'Link copied.')
+      } else {
+        setNote(url)   // last resort: show it so it can be copied by hand
+      }
+      recordInteractionEvent({ itemId: id, eventType: 'share', source: 'watch' }).catch(() => {})
+    } catch (err) {
+      if (err?.name !== 'AbortError') setNote(url)
+    }
+  }
+
+  const openRelated = (item) => {
+    if (item.isPremium && !isSubscribed) { openItem(item); return }
+    navigate(`/watch/${item._id || item.id}`)
+  }
+
+  // Episodes for the fullscreen drawer inside the player
+  const drawerEpisodes = hasSeasons
+    ? episodes.map((ep) => ({
+        ...ep,
+        thumbUrl: watchState.episodeThumbs[`${curSeason.number}-${ep.number}`] || null,
+        progress: episodeProgress(watchState.progress, curSeason.number, ep.number),
+      }))
+    : null
+
+  const episodeListProps = {
+    seasons, activeSeason, activeEp, onSelect: selectEpisode,
+    progress: watchState.progress, episodeThumbs: watchState.episodeThumbs,
+    fallbackThumb: backdropThumb, isLocked,
+  }
+
+  const relatedSection = related.length > 0 && (
+    <section className={parts.related} aria-label="More like this">
+      <h2 className={`${parts.sectionTitle} ${parts.relatedHead}`}>More Like This</h2>
+      <div className={parts.relatedRow}>
+        {related.map((item) => (
+          <PosterCard
+            key={item._id || item.id}
+            item={item}
+            size="normal"
+            isSubscribed={isSubscribed}
+            onClick={openRelated}
+          />
+        ))}
+      </div>
+    </section>
+  )
+
   return (
-    <div className={`${styles.page} ${theaterMode ? styles.pageTheater : ''}`}>
+    <div className={`${styles.page} ${theaterMode ? styles.pageTheater : ''} ${showRail ? styles.pageWithRail : ''}`}>
       {showGraceBanner && (
         <div className={styles.tierBannerGrace}>
           Your subscription has expired — you're in a grace period until <strong>{formatExpiryDate(graceEndsAt)}</strong>.{' '}
@@ -534,208 +663,147 @@ export default function Watch() {
         </div>
       )}
 
-      <div ref={playerWrapRef} className={styles.playerWrap}>
-        {streamError ? (
-          <div className={styles.streamUnavailable}>
-            <VideoOff size={32} className={styles.streamUnavailableIcon} />
-            <p className={styles.streamUnavailableTitle}>Video temporarily unavailable</p>
-            <p className={styles.streamUnavailableDesc}>{streamError}</p>
-            <button
-              className={styles.streamRetryBtn}
-              onClick={() => {
-                setStreamError(null)
-                const seasons   = content.seasons || []
-                const curSeason = seasons[activeSeason] ?? null
-                const seNumber  = curSeason?.number ?? null
-                const epNumber  = curSeason?.episodes?.length > 0 ? (curSeason.episodes[activeEp]?.number ?? null) : null
-                setHlsUrl(null)
-                setMp4Url(null)
-                setSessionId(null)
-                fetchStreamUrl(id, epNumber, seNumber)
-                  .then(({ hlsUrl, mp4Url: m4u, sessionId: sid, maxQualityHeight: mqh, tier: t }) => {
-                    setHlsUrl(hlsUrl)
-                    setMp4Url(m4u ?? null)
-                    setSessionId(sid ?? null)
-                    setMaxQualityHeight(mqh ?? null)
-                    setStreamTier(t ?? null)
-                  })
-                  .catch((err) => {
-                    if (err.message?.includes('TOO_MANY_STREAMS') || err.message?.includes('concurrent stream')) {
-                      setStreamError(err.message)
-                    } else {
-                      setStreamError('Video temporarily unavailable · We\'re working on it')
-                    }
-                  })
-              }}
-            >
-              <RotateCcw size={14} /> Retry
-            </button>
-          </div>
-        ) : (
-          <div style={{ position: 'relative', height: '100%' }}>
-            <VideoPlayer
-              src={hlsUrl}
-              mp4FallbackUrl={mp4Url}
-              title={playerTitle}
-              poster={content.posterUrl || null}
-              storageKey={id}
-              subtitleUrl={subtitleUrl || null}
-              maxQualityHeight={maxQualityHeight}
-              onPlayingChange={setPlayerPlaying}
-              onBack={() => navigate(-1)}
-              nextEp={hasNextEp ? { number: episodes[activeEp + 1].number, title: episodes[activeEp + 1].title } : null}
-              onNextEp={hasNextEp ? () => { setActiveEp(activeEp + 1); setShowList(false) } : null}
-              theaterMode={theaterMode}
-              onTheaterToggle={() => setTheaterMode((s) => !s)}
-              onVideoEnded={!hasNextEp ? () => setShowEndCard(true) : undefined}
-              isLive={false}
-              watermarkText={user?.email || user?.uid || null}
-              fillContainer
-            />
-            {/* End card — shown when video finishes and there is no next episode */}
-            {showEndCard && !hasNextEp && (
-              <div className={styles.endCard} onClick={() => setShowEndCard(false)}>
-                <div className={styles.endCardInner} onClick={(e) => e.stopPropagation()}>
-                  <p className={styles.endCardLabel}>You watched</p>
-                  <p className={styles.endCardTitle}>{playerTitle}</p>
-                  <button
-                    className={styles.endCardReplay}
-                    onClick={() => { setShowEndCard(false); setHlsUrl(null); setTimeout(() => setHlsUrl(hlsUrl), 50) }}
-                  >
-                    ↺ Watch Again
-                  </button>
-                  {related.length > 0 && (
-                    <div className={styles.endCardRelated}>
-                      {related.slice(0, 4).map((item) => (
-                        <button
-                          key={item._id || item.id}
-                          className={styles.endCardItem}
-                          onClick={() => {
-                            setShowEndCard(false)
-                            if (item.isPremium && !isSubscribed) { openItem(item); return }
-                            navigate(`/watch/${item._id || item.id}`)
-                          }}
-                        >
-                          {item.posterUrl && (
-                            <img
-                              src={cloudinaryTransform(item.posterUrl, 'w_180,h_270,c_fill,f_auto,q_auto')}
-                              alt={item.title}
-                              className={styles.endCardPoster}
-                            />
-                          )}
-                          <span className={styles.endCardItemTitle}>{item.title}</span>
-                        </button>
-                      ))}
+      <div className={styles.layout}>
+        <div className={styles.mainCol}>
+          <div ref={playerWrapRef} className={styles.playerWrap}>
+            {streamError ? (
+              <div className={styles.streamUnavailable} role="alert">
+                <VideoOff size={32} className={styles.streamUnavailableIcon} />
+                <p className={styles.streamUnavailableTitle}>
+                  {streamError.kind === 'screens' ? 'Playing on too many screens'
+                    : streamError.kind === 'offline' ? 'You’re offline'
+                    : 'Video didn’t start'}
+                </p>
+                <p className={styles.streamUnavailableDesc}>
+                  {streamError.kind === 'screens'
+                    ? 'Your plan allows a limited number of screens at once. Stop watching on another device, then try again.'
+                    : streamError.message}
+                </p>
+                <button className={styles.streamRetryBtn} onClick={() => setStreamAttempt((n) => n + 1)}>
+                  <RotateCcw size={14} /> Try again
+                </button>
+              </div>
+            ) : (
+              <div style={{ position: 'relative', height: '100%' }}>
+                <VideoPlayer
+                  src={hlsUrl}
+                  mp4FallbackUrl={mp4Url}
+                  title={playerTitle}
+                  poster={content.posterUrl || null}
+                  storageKey={playingId}
+                  subtitleTracks={subtitleTracks}
+                  maxQualityHeight={maxQualityHeight}
+                  onPlayingChange={setPlayerPlaying}
+                  onBack={() => navigate(-1)}
+                  nextEp={hasNextEp ? { number: episodes[activeEp + 1].number, title: episodes[activeEp + 1].title, locked: nextLocked } : null}
+                  onNextEp={hasNextEp ? () => selectEpisode(activeSeason, activeEp + 1) : null}
+                  episodes={drawerEpisodes}
+                  activeEpisodeIndex={activeEp}
+                  onSelectEpisode={hasSeasons ? (i) => selectEpisode(activeSeason, i) : null}
+                  theaterMode={theaterMode}
+                  onTheaterToggle={() => setTheaterMode((s) => !s)}
+                  onVideoEnded={!hasNextEp ? () => setShowEndCard(true) : undefined}
+                  isLive={false}
+                  watermarkText={user?.email || user?.uid || null}
+                  fillContainer
+                />
+                {/* End card — shown when video finishes and there is no next episode */}
+                {showEndCard && !hasNextEp && (
+                  <div className={styles.endCard} onClick={() => setShowEndCard(false)}>
+                    <div className={styles.endCardInner} onClick={(e) => e.stopPropagation()}>
+                      <p className={styles.endCardLabel}>You watched</p>
+                      <p className={styles.endCardTitle}>{playerTitle}</p>
+                      <button
+                        className={styles.endCardReplay}
+                        onClick={() => { setShowEndCard(false); setHlsUrl(null); setTimeout(() => setHlsUrl(hlsUrl), 50) }}
+                      >
+                        ↺ Watch Again
+                      </button>
+                      {related.length > 0 && (
+                        <div className={styles.endCardRelated}>
+                          {related.slice(0, 4).map((item) => (
+                            <button
+                              key={item._id || item.id}
+                              className={styles.endCardItem}
+                              onClick={() => { setShowEndCard(false); openRelated(item) }}
+                            >
+                              {item.posterUrl && (
+                                <img
+                                  src={cloudinaryTransform(item.posterUrl, 'w_180,h_270,c_fill,f_auto,q_auto')}
+                                  alt={item.title}
+                                  className={styles.endCardPoster}
+                                />
+                              )}
+                              <span className={styles.endCardItemTitle}>{item.title}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-              </div>
-            )}
-            {resumePos && (
-              <div className={styles.resumePrompt}>
-                <span className={styles.resumeText}>
-                  Resume from <strong>{formatTime(resumePos)}</strong>?
-                </span>
-                <button className={styles.resumeBtn} onClick={() => dismissResume(false)}>
-                  Continue
-                </button>
-                <button className={styles.resumeBtnGhost} onClick={() => dismissResume(true)}>
-                  Start over
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {isFirstEpFree && !isSubscribed && (
-        <div className={styles.firstEpBanner}>
-          <Crown size={14} className={styles.firstEpBannerIcon} />
-          <span>You're watching the <strong>free preview</strong> of Episode 1 · Subscribe to unlock all episodes in full HD</span>
-          <button className={styles.firstEpBannerBtn} onClick={openPaywall}>
-            Subscribe — from ₹99/mo
-          </button>
-        </div>
-      )}
-
-      <div className={styles.below}>
-        <div className={styles.info}>
-          {hasNextEp && (
-            <button
-              className={styles.nextEpBtn}
-              onClick={() => { setActiveEp(activeEp + 1); setShowList(false) }}
-            >
-              <SkipForward size={15} />
-              Next: E{episodes[activeEp + 1].number}
-              {episodes[activeEp + 1].title ? ` · ${episodes[activeEp + 1].title}` : ''}
-            </button>
-          )}
-          {hasSeasons && (
-            <button className={styles.listToggle} onClick={() => setShowList((s) => !s)}>
-              <List size={16} />
-              {showList ? 'Hide Episodes' : 'All Episodes'}
-            </button>
-          )}
-        </div>
-
-        {showList && hasSeasons && (
-          <div className={styles.episodes}>
-            <h2 className={styles.episodesTitle}>Episodes</h2>
-
-            {/* Season tabs — only show if more than one season */}
-            {seasons.length > 1 && (
-              <div className={styles.seasonTabs}>
-                {seasons.map((s, si) => (
-                  <button
-                    key={s.number}
-                    className={`${styles.seasonTab} ${activeSeason === si ? styles.seasonTabActive : ''}`}
-                    onClick={() => { setActiveSeason(si); setActiveEp(0) }}
-                  >
-                    Season {s.number}
-                    {s.title ? ` · ${s.title}` : ''}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <div className={styles.episodeGrid}>
-              {episodes.map((ep, i) => (
-                <button
-                  key={ep._key || ep.number}
-                  className={`${styles.episode} ${activeEp === i ? styles.episodeActive : ''}`}
-                  onClick={() => setActiveEp(i)}
-                >
-                  <div className={styles.epNumber}>E{ep.number}</div>
-                  <div className={styles.epInfo}>
-                    <span className={styles.epTitle}>{ep.title}</span>
-                    {ep.duration && <span className={styles.epDur}>{ep.duration}</span>}
                   </div>
-                </button>
-              ))}
-            </div>
+                )}
+              </div>
+            )}
           </div>
-        )}
-      {/* ── Related content ── */}
-      {related.length > 0 && (
-        <div className={styles.related}>
-          <h2 className={styles.relatedTitle}>More Like This</h2>
-          <div className={styles.relatedGrid}>
-            {related.map((item) => (
-              <PosterCard
-                key={item._id || item.id}
-                item={item}
-                size="normal"
-                isSubscribed={isSubscribed}
-                onClick={(clicked) => {
-                  if (clicked.isPremium && !isSubscribed) { openItem(clicked); return }
-                  navigate(`/watch/${clicked._id || clicked.id}`)
-                }}
-              />
-            ))}
+
+          {isFirstEpFree && !isSubscribed && (
+            <div className={styles.firstEpBanner}>
+              <Crown size={14} className={styles.firstEpBannerIcon} />
+              <span>You're watching the <strong>free preview</strong> of Episode 1 · Subscribe to unlock all episodes in full HD</span>
+              <button className={styles.firstEpBannerBtn} onClick={openPaywall}>
+                Subscribe — from ₹99/mo
+              </button>
+            </div>
+          )}
+
+          <div className={styles.details}>
+            <TitleBlock
+              content={content}
+              title={cleanTitle}
+              episode={activeEpisode || null}
+              seasonNumber={curSeason?.number ?? null}
+              runtime={runtime}
+              inWatchlist={inWatchlist}
+              onToggleWatchlist={toggleWatchlist}
+              canRate={canRate}
+              userScore={watchState.userScore}
+              onRate={rate}
+              onShare={share}
+              note={note}
+              audioLanguage={audioLanguage}
+              subtitleLabels={subtitleTracks.map((t) => t.label)}
+            />
+
+            {hasSeasons && !showRail && <EpisodeList {...episodeListProps} variant="grid" />}
+
+            {(hasSeasons || !showRail) && relatedSection}
           </div>
         </div>
-      )}
 
+        {showRail && (
+          <aside className={styles.rail} aria-label={hasSeasons ? 'Episodes' : 'Up next'}>
+            {hasSeasons ? (
+              <EpisodeList {...episodeListProps} variant="rail" />
+            ) : (
+              <section className={parts.epRail} aria-label="More like this">
+                <div className={parts.epHeader}><h2 className={parts.sectionTitle}>Up Next</h2></div>
+                <div className={parts.relatedList}>
+                  {related.map((item) => (
+                    <button key={item._id || item.id} type="button" className={parts.relatedItem} onClick={() => openRelated(item)}>
+                      {item.posterUrl
+                        ? <img src={cloudinaryTransform(item.posterUrl, 'w_128,h_192,c_fill,f_auto,q_auto')} alt="" loading="lazy" />
+                        : <span />}
+                      <span className={parts.relatedItemTitle}>
+                        {stripExtension(item.title)}
+                        <span className={parts.relatedItemMeta}>{[item.releaseYear, item.genre?.[0]].filter(Boolean).join(' · ')}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+          </aside>
+        )}
       </div>
     </div>
   )

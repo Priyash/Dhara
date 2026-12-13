@@ -1,0 +1,679 @@
+/* Watch page parts: title block, episode list / rail, related rail.
+   Dark surface, Dhara pink accent. Phone-first; wider rules at the bottom. */
+
+.sectionTitle {
+  font-family: var(--font-body, 'DM Sans', sans-serif);
+  font-size: 16px;
+  font-weight: 700;
+  color: #fff;
+  margin: 0;
+}
+
+/* ── Title block ─────────────────────────────────────────────────────────── */
+.titleBlock {
+  padding: 16px 16px 8px;
+}
+
+.title {
+  font-family: var(--font-display, 'Playfair Display', serif);
+  font-size: 22px;
+  line-height: 1.2;
+  font-weight: 700;
+  margin: 0;
+  color: #fff;
+}
+
+.episodeLine {
+  margin: 6px 0 0;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.metaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 0;
+  margin-top: 10px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.metaItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dot {
+  margin: 0 8px;
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.metaDim { color: rgba(255, 255, 255, 0.45); }
+
+.certBadge {
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 4px;
+  padding: 0 5px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  margin-right: 10px;
+  color: #fff;
+}
+
+.badgeRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.planBadge,
+.planBadgeQuiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.planBadge {
+  background: rgba(219, 39, 119, 0.16);
+  color: #f9a8d4;
+  border: 1px solid rgba(219, 39, 119, 0.4);
+}
+
+.planBadgeQuiet {
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+/* ── Actions ─────────────────────────────────────────────────────────────── */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.actionBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font: 600 14px/1 var(--font-body, sans-serif);
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.actionBtn:hover { background: rgba(255, 255, 255, 0.12); }
+
+.actionBtnOn {
+  border-color: rgba(219, 39, 119, 0.6);
+  background: rgba(219, 39, 119, 0.16);
+}
+
+.rateGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 6px 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.rateLabel {
+  font: 600 14px/1 var(--font-body, sans-serif);
+  color: #fff;
+}
+
+.stars { display: inline-flex; }
+
+.starBtn {
+  display: inline-flex;
+  padding: 6px 3px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: inherit;
+}
+
+.starOn  { color: #f59e0b; }
+.starOff { color: rgba(255, 255, 255, 0.45); }
+
+.actionNote {
+  min-height: 18px;
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+/* Three actions share one row on phones */
+@media (max-width: 767px) {
+  .actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .actionBtn { justify-content: center; padding: 0 10px; }
+}
+
+.ccChip {
+  margin-left: 10px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.14);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  color: #fff;
+}
+
+.starPicker {
+  display: flex;
+  gap: 4px;
+  margin-top: 10px;
+}
+
+/* ── Synopsis and facts ──────────────────────────────────────────────────── */
+.synopsisWrap { margin-top: 8px; }
+
+.synopsis {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.6;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.synopsisClamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.moreBtn {
+  margin-top: 4px;
+  padding: 4px 0;
+  background: none;
+  border: none;
+  color: #f9a8d4;
+  font: 600 14px/1.2 var(--font-body, sans-serif);
+  cursor: pointer;
+}
+
+.castLine {
+  margin: 10px 0 0;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.castLine span { color: rgba(255, 255, 255, 0.5); }
+
+.details { margin-top: 12px; }
+
+.detailsSummary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 0;
+  list-style: none;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.detailsSummary::-webkit-details-marker { display: none; }
+.details[open] .detailsChevron { transform: rotate(180deg); }
+.detailsChevron { transition: transform 0.2s ease; }
+
+.facts {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  font-size: 14px;
+}
+
+.factRow {
+  display: grid;
+  grid-template-columns: 84px 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+.factRow dt { color: rgba(255, 255, 255, 0.5); }
+.factRow dd { margin: 0; color: rgba(255, 255, 255, 0.86); }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.chip {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 13px;
+}
+
+/* ── Episodes ────────────────────────────────────────────────────────────── */
+.epSection { padding: 20px 16px 8px; }
+
+.epHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.seasonTabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+}
+
+.seasonTab {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.75);
+  font: 600 13px/1.2 var(--font-body, sans-serif);
+  cursor: pointer;
+}
+
+.seasonTabActive {
+  background: #fff;
+  border-color: #fff;
+  color: #000;
+}
+
+.epGrid {
+  display: grid;
+  gap: 12px;
+}
+
+.epCard {
+  display: grid;
+  grid-template-columns: 148px 1fr;
+  gap: 12px;
+  align-items: start;
+  width: 100%;
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.epCard:hover { background: rgba(255, 255, 255, 0.05); }
+
+.epCardActive {
+  background: rgba(219, 39, 119, 0.1);
+  border-color: rgba(219, 39, 119, 0.45);
+}
+
+.epThumb {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #16161c;
+}
+
+.epThumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.epThumbBlank {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, #1f1f27, #0f0f14);
+}
+
+.epNowPlaying {
+  position: absolute;
+  left: 6px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.72);
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.epWatched {
+  position: absolute;
+  left: 6px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.72);
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.epLock {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.7);
+  color: #fcd34d;
+}
+
+.epBar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.epBar span {
+  display: block;
+  height: 100%;
+  background: #db2777;
+}
+
+.epText {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.epHead {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.epNum {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.epTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.epMeta {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.epDesc {
+  font-size: 13px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.7);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.epCardCompact {
+  grid-template-columns: 120px 1fr;
+  gap: 10px;
+  padding: 6px;
+}
+
+/* Desktop right rail */
+.epRail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 100%;
+}
+
+.epRailList {
+  display: grid;
+  gap: 4px;
+  overflow-y: auto;
+  min-height: 0;
+  padding-right: 2px;
+}
+
+/* ── Related titles ──────────────────────────────────────────────────────── */
+.related { padding: 20px 16px 40px; }
+
+.relatedHead { margin-bottom: 12px; }
+
+.relatedRow {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 132px;
+  gap: 10px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  padding-bottom: 6px;
+}
+
+.relatedRow > * { scroll-snap-align: start; }
+
+/* PosterCard sets a fixed width (.normal = 200px); fill the grid cell instead.
+   Two classes so this wins regardless of stylesheet order. */
+.related .relatedRow > * {
+  width: 100%;
+  min-width: 0;
+}
+
+.relatedList {
+  display: grid;
+  gap: 8px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.relatedItem {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  gap: 10px;
+  align-items: center;
+  padding: 6px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: #fff;
+  text-align: left;
+  cursor: pointer;
+}
+
+.relatedItem:hover { background: rgba(255, 255, 255, 0.05); }
+
+.relatedItem img {
+  width: 64px;
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  border-radius: 6px;
+  background: #16161c;
+}
+
+.relatedItemTitle {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.relatedItemMeta {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.55);
+  font-weight: 400;
+}
+
+/* ── Episodes: "show all", empty state ───────────────────────────────────── */
+.showAllBtn {
+  width: 100%;
+  margin-top: 8px;
+  min-height: 40px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: #fff;
+  font: 600 14px/1 var(--font-body, sans-serif);
+  cursor: pointer;
+}
+
+.epEmpty {
+  margin: 0;
+  padding: 16px 0;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+/* ── Loading skeleton ────────────────────────────────────────────────────── */
+.skeletonPage {
+  min-height: 100dvh;
+  padding-top: var(--nav-height, 64px);
+  background: #000;
+}
+
+.skel {
+  border-radius: 8px;
+  background: linear-gradient(90deg, #121217 0%, #1c1c24 50%, #121217 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+
+.skelPlayer { aspect-ratio: 16 / 9; width: 100%; border-radius: 0; max-height: 70dvh; }
+.skelBody { display: grid; gap: 12px; padding: 20px 16px; max-width: 1080px; margin: 0 auto; }
+.skelTitle { height: 28px; width: 60%; }
+.skelLine { height: 14px; width: 100%; }
+.skelRow { display: flex; gap: 8px; }
+.skelPill { height: 40px; width: 110px; border-radius: 999px; }
+
+@keyframes shimmer {
+  from { background-position: 200% 0; }
+  to   { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skel { animation: none; }
+}
+
+/* ── Error page ──────────────────────────────────────────────────────────── */
+.errorPage {
+  min-height: 100dvh;
+  padding: calc(var(--nav-height, 64px) + 48px) 24px 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  background: #000;
+  color: #fff;
+}
+
+.errorIcon { color: rgba(255, 255, 255, 0.45); }
+
+.errorTitle {
+  margin: 16px 0 0;
+  font-family: var(--font-display, 'Playfair Display', serif);
+  font-size: 24px;
+}
+
+.errorBody {
+  margin: 8px 0 0;
+  max-width: 360px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.errorActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 24px;
+}
+
+.primaryBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: none;
+  background: #db2777;
+  color: #fff;
+  font: 700 14px/1 var(--font-body, sans-serif);
+  cursor: pointer;
+}
+
+.primaryBtn:hover { background: #be185d; }
+
+/* ── Keyboard focus ──────────────────────────────────────────────────────── */
+.primaryBtn:focus-visible,
+.showAllBtn:focus-visible,
+.detailsSummary:focus-visible,
+.actionBtn:focus-visible,
+.starBtn:focus-visible,
+.moreBtn:focus-visible,
+.seasonTab:focus-visible,
+.epCard:focus-visible,
+.relatedItem:focus-visible {
+  outline: 2px solid #f9a8d4;
+  outline-offset: 2px;
+}
+
+/* ── Wider screens ───────────────────────────────────────────────────────── */
+@media (min-width: 768px) {
+  /* Wide screens show the whole synopsis; clamping is a phone affordance */
+  .synopsisClamped { display: block; -webkit-line-clamp: unset; overflow: visible; }
+  .moreBtn { display: none; }
+  .titleBlock { padding: 20px 0 8px; }
+  .title { font-size: 28px; }
+  .epSection { padding: 24px 0 8px; }
+  .epGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .epCard { grid-template-columns: 168px 1fr; }
+  .related { padding: 24px 0 48px; }
+  .relatedRow {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    grid-auto-columns: unset;
+    overflow-x: visible;
+  }
+}

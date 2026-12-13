@@ -73,6 +73,7 @@ import { searchArchive, bunnyFetchFromUrl } from '../services/archiveImport.js'
 import { ArchiveCandidate } from '../models/ArchiveCandidate.js'
 import { ArchiveImportTask } from '../models/ArchiveImportTask.js'
 import { triggerImportDrain } from '../config/archiveImportWorker.js'
+import { isSubtitleLang, upsertSubtitleTrack } from './content.helpers.js'
 
 const router = Router()
 
@@ -753,7 +754,7 @@ router.post('/map-existing-video', async (req, res, next) => {
 // without requiring the client to resend the full seasons array.
 router.patch('/content/:id/subtitle', async (req, res, next) => {
   try {
-    const { subtitleUrl = '', seasonNumber, episodeNumber } = req.body
+    const { subtitleUrl = '', seasonNumber, episodeNumber, lang = '', label = '' } = req.body
     const url = String(subtitleUrl).trim()
 
     if (url) {
@@ -765,6 +766,27 @@ router.patch('/content/:id/subtitle', async (req, res, next) => {
       if (!parsed.pathname.endsWith('.vtt')) {
         return res.status(400).json({ error: 'Subtitle URL must point to a .vtt file' })
       }
+    }
+
+    // With `lang`, the file is stored as an extra language track (subtitles[])
+    // instead of the primary subtitleUrl. An empty URL removes that language.
+    if (lang) {
+      if (!isSubtitleLang(lang)) return res.status(400).json({ error: 'lang must be a language code such as "bn" or "en"' })
+      const doc = await Content.findById(req.params.id)
+      if (!doc) return res.status(404).json({ error: 'Content not found' })
+
+      let target = doc
+      if (episodeNumber) {
+        const sNum = Number(seasonNumber || 1)
+        const eNum = Number(episodeNumber)
+        target = doc.seasons.find((s) => s.number === sNum)?.episodes.find((e) => e.number === eNum)
+        if (!target) return res.status(404).json({ error: `Episode S${sNum}E${eNum} not found` })
+      }
+      target.subtitles = upsertSubtitleTrack(target.subtitles, lang, url, String(label).trim())
+      await doc.save()
+
+      bustContentCache()
+      return res.json({ success: true, subtitles: target.subtitles })
     }
 
     if (episodeNumber) {
