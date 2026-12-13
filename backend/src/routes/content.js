@@ -14,7 +14,7 @@ import { requireAuth, requireSubscription } from '../middleware/auth.js'
 import { withCache } from '../config/cache.js'
 import { getPlanLimits, getPlanTier } from '../config/planLimits.js'
 import { signedHlsUrl, signedFileUrl } from '../services/bunnyToken.js'
-import { isReplaceableSessionId } from './content.helpers.js'
+import { isReplaceableSessionId, buildEpisodeThumbs, progressForContent } from './content.helpers.js'
 
 const viewRateLimit = rateLimit({
   windowMs:        60 * 60 * 1000,
@@ -386,6 +386,44 @@ router.get('/:id', withCache(300), async (req, res, next) => {
     const item = await Content.findOne({ _id: req.params.id, isPublished: true, isDeleted: { $ne: true }, submissionStatus: { $nin: ['pending', 'rejected'] } }).select(PUBLIC_FIELDS).lean()
     if (!item) return res.status(404).json({ error: 'Content not found' })
     res.json(item)
+  } catch (err) {
+    next(err)
+  }
+})
+
+/**
+ * GET /api/content/:id/watch-state
+ * Auth required. Per-viewer data the watch page needs alongside the (cached,
+ * public) title: watch progress for each episode, the viewer's own rating, and
+ * signed Bunny thumbnails for the episode list.
+ */
+router.get('/:id/watch-state', requireAuth, async (req, res, next) => {
+  try {
+    if (!Types.ObjectId.isValid(req.params.id)) return res.status(404).json({ error: 'Content not found' })
+
+    const [item, me, rating] = await Promise.all([
+      Content.findOne({ _id: req.params.id, isDeleted: { $ne: true } })
+        .select('bunnyVideoId creatorId isPublished submissionStatus seasons.number seasons.episodes.number seasons.episodes.bunnyVideoId')
+        .lean(),
+      User.findById(req.user._id).select('watchProgress').lean(),
+      UserRating.findOne({ userId: req.user._id, contentId: req.params.id }).select('score').lean(),
+    ])
+    const isOwn    = item?.creatorId && String(item.creatorId) === String(req.user._id)
+    const isHidden = item && (!item.isPublished || ['pending', 'rejected'].includes(item.submissionStatus))
+    if (!item || (isHidden && !isOwn)) return res.status(404).json({ error: 'Content not found' })
+
+    const pullZone = process.env.BUNNY_CDN_PULL_ZONE
+    const key      = process.env.BUNNY_CDN_TOKEN_AUTH_KEY
+    const sign = pullZone
+      ? (path) => (key ? signedFileUrl({ host: pullZone, path, key }) : `https://${pullZone}${path}`)
+      : null
+
+    res.set('Cache-Control', 'private, no-store')
+    res.json({
+      progress:      progressForContent(me?.watchProgress, req.params.id),
+      userScore:     rating?.score ?? null,
+      episodeThumbs: sign ? buildEpisodeThumbs(item, sign) : {},
+    })
   } catch (err) {
     next(err)
   }
