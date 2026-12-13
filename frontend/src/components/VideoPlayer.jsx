@@ -3,9 +3,16 @@ import Hls from 'hls.js'
 import {
   Play, Pause, Volume2, VolumeX, Maximize, Minimize,
   SkipBack, SkipForward, Settings, Loader2, RotateCcw, PictureInPicture2,
-  Airplay, ArrowLeft, Captions, MonitorPlay, ChevronRight, Check,
+  Airplay, ArrowLeft, Captions, MonitorPlay, ChevronRight, Check, ListVideo,
 } from 'lucide-react'
 import styles from './VideoPlayer.module.css'
+import { applyQualityCap, DATA_SAVER_HEIGHT } from './player/quality'
+import { usePlayerPrefs, CAPTION_SIZES } from './player/usePlayerPrefs'
+import EpisodesDrawer from './player/EpisodesDrawer'
+import UpNextPill from './player/UpNextPill'
+
+const COUNTDOWN_SECS = 8
+const CAPTION_SCALE = { s: 0.8, m: 1, l: 1.3 }
 
 function formatTime(secs) {
   if (!isFinite(secs) || secs < 0) return '0:00'
@@ -113,22 +120,11 @@ const WATERMARK_POSITIONS = [
 ]
 
 /**
- * Caps hls.js automatic quality at the plan's max height and returns the levels
- * the viewer may pick manually. If a manual pick is above the cap, drops back to
- * auto so the cap is enforced.
+ * @param {{ lang: string, label: string, url: string }[]} [subtitleTracks]  One WebVTT track per language
+ * @param {string} [subtitleUrl]  Legacy single track; used when subtitleTracks is not given
+ * @param {object[]} [episodes]   Episodes for the fullscreen drawer ({ number, title, duration, thumbUrl, progress })
  */
-export function applyQualityCap(hls, levels, maxQualityHeight) {
-  if (maxQualityHeight === null || maxQualityHeight === undefined || !levels.length) {
-    hls.autoLevelCapping = -1
-    return levels
-  }
-  const capIdx = levels.reduce((best, l, i) => ((l.height ?? 0) <= maxQualityHeight ? i : best), -1)
-  hls.autoLevelCapping = capIdx >= 0 ? capIdx : 0
-  if (hls.manualLevel > hls.autoLevelCapping) hls.nextLevel = -1
-  return levels.filter((l) => (l.height ?? 0) <= maxQualityHeight)
-}
-
-export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storageKey, maxQualityHeight = null, onPlayingChange, onBack, nextEp, onNextEp, introStart, introEnd, subtitleUrl, isLive, theaterMode, onTheaterToggle, onVideoEnded, watermarkText, fillContainer = false }) {
+export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storageKey, maxQualityHeight = null, onPlayingChange, onBack, nextEp, onNextEp, introStart, introEnd, subtitleUrl, subtitleTracks, episodes = null, activeEpisodeIndex = 0, onSelectEpisode = null, isLive, theaterMode, onTheaterToggle, onVideoEnded, watermarkText, fillContainer = false }) {
   const videoRef    = useRef(null)
   const containerRef= useRef(null)
   const progressRef = useRef(null)
@@ -196,7 +192,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
 
   // ── "Up next" countdown ─────────────────────────────────────────────────────
   const [showCountdown,  setShowCountdown]  = useState(false)
-  const [countdownSecs,  setCountdownSecs]  = useState(10)
+  const [countdownSecs,  setCountdownSecs]  = useState(COUNTDOWN_SECS)
   const countdownTimerRef = useRef(null)
 
   // ── Volume fade-in on first play ────────────────────────────────────────────
@@ -241,7 +237,29 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
   const [showSkipIntro, setShowSkipIntro] = useState(false)
 
   // ── Subtitles / CC ───────────────────────────────────────────────────────────
-  const [subtitlesEnabled, setSubtitlesEnabled] = useState(false)
+  // ── Viewer prefs: subtitle language, caption size, data saver ─────────────
+  const [prefs, setPref] = usePlayerPrefs()
+  const tracks = subtitleTracks ?? (subtitleUrl ? [{ lang: 'und', label: 'On', url: subtitleUrl }] : [])
+  const hasSubs = tracks.length > 0
+  // null = off. Follows the viewer's saved language when this title has it.
+  const [activeSubLang, setActiveSubLang] = useState(null)
+  const trackKey = tracks.map((t) => `${t.lang}:${t.url}`).join('|')
+  useEffect(() => {
+    setActiveSubLang(tracks.some((t) => t.lang === prefs.subtitleLang) ? prefs.subtitleLang : null)
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run per track set, not per render
+  }, [trackKey])
+  const subtitlesEnabled = activeSubLang !== null
+  const chooseSubtitles = useCallback((lang) => {
+    setActiveSubLang(lang)
+    setPref('subtitleLang', lang)
+  }, [setPref])
+  const activeSubLabel = tracks.find((t) => t.lang === activeSubLang)?.label ?? 'Off'
+  const dataSaverRef = useRef(prefs.dataSaver)
+  dataSaverRef.current = prefs.dataSaver
+
+  // ── Fullscreen episode drawer + "next episode" pill ───────────────────────
+  const [showEpisodes, setShowEpisodes] = useState(false)
+  const [upNextDismissed, setUpNextDismissed] = useState(false)
 
   // ── Debug stats overlay ──────────────────────────────────────────────────────
   const [showStats, setShowStats] = useState(false)
@@ -448,15 +466,16 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
       const levels = data.levels || []
       const maxQualityHeight = maxQualityHeightRef.current
 
-      // Apply plan quality cap and expose only the allowed levels in the picker
-      const visibleLevels = applyQualityCap(hls, levels, maxQualityHeight)
+      // Apply plan quality cap (and Data saver) and expose only the allowed levels in the picker
+      const dataSaver = dataSaverRef.current
+      const visibleLevels = applyQualityCap(hls, levels, maxQualityHeight, { dataSaver })
       setQualityOptions(visibleLevels.map((l) => ({ value: String(levels.indexOf(l)), label: qualityLabel(l) })))
-      setQualityValue('auto')
+      setQualityValue(dataSaver ? 'saver' : 'auto')
       setActiveQualityLabel(visibleLevels.length ? `Auto · ${visibleLevels.length} levels` : 'Auto')
 
-      // Restore saved quality preference
+      // Restore saved quality preference (Data saver wins over a saved manual pick)
       const savedHeight = parseInt(localStorage.getItem('dhara_quality') || '0')
-      if (savedHeight > 0 && (maxQualityHeight === null || savedHeight <= maxQualityHeight)) {
+      if (!dataSaver && savedHeight > 0 && (maxQualityHeight === null || savedHeight <= maxQualityHeight)) {
         const targetIdx = levels.findIndex((l) => l.height === savedHeight)
         if (targetIdx >= 0) {
           hls.currentLevel = targetIdx
@@ -569,9 +588,9 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
     const hls = hlsRef.current
     if (!hls || !hls.levels?.length) return
     const levels = hls.levels
-    const visibleLevels = applyQualityCap(hls, levels, maxQualityHeight)
+    const visibleLevels = applyQualityCap(hls, levels, maxQualityHeight, { dataSaver: prefs.dataSaver })
     setQualityOptions(visibleLevels.map((l) => ({ value: String(levels.indexOf(l)), label: qualityLabel(l) })))
-  }, [maxQualityHeight])
+  }, [maxQualityHeight, prefs.dataSaver])
 
   // Clear all thumbnail caches when src changes
   useEffect(() => {
@@ -1046,6 +1065,18 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
     if (videoRef.current) videoRef.current.volume = val
   }
 
+  // CC button / C key: off ↔ the last language used (or the first track)
+  const toggleSubtitles = () => {
+    if (!hasSubs) return
+    const next = subtitlesEnabled
+      ? null
+      : (tracks.find((t) => t.lang === prefs.subtitleLang) ?? tracks[0]).lang
+    chooseSubtitles(next)
+    showHintRef.current?.(next ? `Subtitles: ${tracks.find((t) => t.lang === next)?.label}` : 'Subtitles off')
+  }
+  const toggleSubsRef = useRef(null)
+  toggleSubsRef.current = toggleSubtitles
+
   const toggleMute = () => {
     const v = videoRef.current
     if (!v) return
@@ -1083,9 +1114,13 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
 
   const handleQualityChange = (val) => {
     setQualityValue(val)
+    setPref('dataSaver', val === 'saver')
     if (hlsRef.current) {
-      hlsRef.current.currentLevel = val === 'auto' ? -1 : Number(val)
-      if (val === 'auto') {
+      hlsRef.current.currentLevel = val === 'auto' || val === 'saver' ? -1 : Number(val)
+      if (val === 'saver') {
+        setActiveQualityLabel(`Data saver · up to ${DATA_SAVER_HEIGHT}p`)
+        localStorage.removeItem('dhara_quality')
+      } else if (val === 'auto') {
         setActiveQualityLabel('Auto')
         localStorage.removeItem('dhara_quality')
       } else {
@@ -1119,7 +1154,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
       localStorage.removeItem(`${STORAGE_KEY}_dur`)
     }
     if (nextEp && onNextEp) {
-      setCountdownSecs(10)
+      setCountdownSecs(COUNTDOWN_SECS)
       setShowCountdown(true)
       countdownTimerRef.current = setInterval(() => {
         setCountdownSecs((s) => {
@@ -1127,7 +1162,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
             clearInterval(countdownTimerRef.current)
             setShowCountdown(false)
             onNextEp()
-            return 10
+            return COUNTDOWN_SECS
           }
           return s - 1
         })
@@ -1158,8 +1193,9 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
   useEffect(() => {
     firstPlayRef.current = true
     setShowCountdown(false)
-    setCountdownSecs(10)
+    setCountdownSecs(COUNTDOWN_SECS)
     clearInterval(countdownTimerRef.current)
+    setUpNextDismissed(false)
   }, [src])
 
   // Persist volume preference across sessions
@@ -1285,11 +1321,11 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
   // Subtitle track mode
   useEffect(() => {
     const v = videoRef.current
-    if (!v || !subtitleUrl) return
+    if (!v || !hasSubs) return
     for (const track of Array.from(v.textTracks)) {
-      track.mode = subtitlesEnabled ? 'showing' : 'hidden'
+      track.mode = track.language === activeSubLang ? 'showing' : 'hidden'
     }
-  }, [subtitleUrl, subtitlesEnabled])
+  }, [hasSubs, trackKey, activeSubLang])
 
   // Stall detection: 3 consecutive frozen-frame checks → recover
   useEffect(() => {
@@ -1471,11 +1507,8 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
         }
         case 'KeyC': {
           e.preventDefault()
-          if (!subtitleUrl) break
-          setSubtitlesEnabled((s) => {
-            showHint(s ? 'Subtitles Off' : 'Subtitles On')
-            return !s
-          })
+          if (!hasSubs) break
+          toggleSubsRef.current?.()
           break
         }
         case 'KeyI': {
@@ -1500,7 +1533,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [showHint, resetIdleTimer, subtitleUrl])
+  }, [showHint, resetIdleTimer, hasSubs])
 
   // Cleanup timers on unmount
   useEffect(() => () => {
@@ -1622,9 +1655,15 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
       if (Math.abs(dx) < 14 && Math.abs(dy) < 14) return
       const rect = containerRef.current?.getBoundingClientRect()
       const isLeft = rect && (touch.clientX - rect.left) / rect.width < 0.5
+      // Volume / brightness swipes only in fullscreen or landscape. In the
+      // portrait page view a vertical swipe scrolls the page instead.
+      const immersive = fullscreen || window.matchMedia?.('(orientation: landscape)').matches
       if (Math.abs(dx) > Math.abs(dy) * 1.3) {
         gestureTypeRef.current = 'seek'
         gestureBaseRef.current = videoRef.current?.currentTime ?? 0
+      } else if (!immersive) {
+        gestureTypeRef.current = 'scroll'
+        return
       } else if (isLeft) {
         gestureTypeRef.current = 'brightness'
         gestureBaseRef.current = videoBrightnessRef.current
@@ -1637,7 +1676,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
     const type = gestureTypeRef.current
     const base = gestureBaseRef.current
     const rect = containerRef.current?.getBoundingClientRect()
-    if (!type || base === null || !rect || type === 'longpress') return
+    if (!type || base === null || !rect || type === 'longpress' || type === 'scroll') return
 
     if (type === 'seek') {
       const seekDelta = (dx / rect.width) * (videoRef.current?.duration || 0)
@@ -1687,7 +1726,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
       if (navigator.vibrate) navigator.vibrate(15)
       return
     }
-    if (type === 'longpress') return
+    if (type === 'longpress' || type === 'scroll') return
 
     // Tap / double-tap
     resetIdleTimer()
@@ -1746,7 +1785,11 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
   const controlsVisible = showControls || !playing || isDragging
 
   return (
-    <div ref={containerRef} className={`${styles.wrapper} ${fullscreen ? styles.fullscreen : ''} ${fillContainer ? styles.wrapperFill : ''}`}>
+    <div
+      ref={containerRef}
+      className={`${styles.wrapper} ${fullscreen ? styles.fullscreen : ''} ${fillContainer ? styles.wrapperFill : ''}`}
+      style={{ '--cue-scale': CAPTION_SCALE[prefs.captionSize] ?? 1 }}
+    >
       {/* Ambient glow — live color when playing, blurred poster when paused */}
       {(poster || ambientColor) && !fullscreen && (
         <div
@@ -1865,9 +1908,9 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
           onEnded={handleEnded}
           playsInline
         >
-          {subtitleUrl && (
-            <track key={subtitleUrl} kind="subtitles" src={subtitleUrl} />
-          )}
+          {tracks.map((t) => (
+            <track key={`${t.lang}:${t.url}`} kind="subtitles" src={t.url} srcLang={t.lang} label={t.label} />
+          ))}
         </video>
 
         {!playing && currentTime === 0 && poster && (
@@ -2063,12 +2106,24 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
 
           {/* Right — CC, Settings, Fullscreen only; advanced options live in the settings panel */}
           <div className={styles.rightControls}>
+            {fullscreen && episodes?.length > 1 && onSelectEpisode && (
+              <button
+                className={`${styles.ctrlBtn} ${showEpisodes ? styles.ctrlBtnActive : ''}`}
+                onClick={() => { setShowSettings(false); setShowEpisodes((o) => !o) }}
+                aria-label="Episodes"
+                aria-expanded={showEpisodes}
+                title="Episodes"
+              >
+                <ListVideo size={18} />
+              </button>
+            )}
             <button
-              className={`${styles.ctrlBtn} ${subtitlesEnabled && subtitleUrl ? styles.ctrlBtnActive : ''} ${!subtitleUrl ? styles.ctrlBtnUnavailable : ''}`}
-              onClick={() => { if (subtitleUrl) setSubtitlesEnabled((s) => !s) }}
-              aria-label={!subtitleUrl ? 'No subtitles available' : subtitlesEnabled ? 'Disable subtitles' : 'Enable subtitles'}
-              title={!subtitleUrl ? 'No subtitles available' : 'Subtitles / CC'}
-              disabled={!subtitleUrl}
+              className={`${styles.ctrlBtn} ${subtitlesEnabled ? styles.ctrlBtnActive : ''} ${!hasSubs ? styles.ctrlBtnUnavailable : ''}`}
+              onClick={() => { if (!hasSubs) return; if (tracks.length > 1) { setShowSettings(true); setSettingsScreen('subtitles') } else toggleSubtitles() }}
+              aria-label={!hasSubs ? 'No subtitles available' : `Subtitles: ${activeSubLabel}`}
+              aria-pressed={hasSubs ? subtitlesEnabled : undefined}
+              title={!hasSubs ? 'No subtitles available' : 'Subtitles / CC'}
+              disabled={!hasSubs}
             >
               <Captions size={18} />
             </button>
@@ -2101,7 +2156,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
                   <circle
                     cx="18" cy="18" r="15" fill="none"
                     stroke="#db2777" strokeWidth="2.5" strokeLinecap="round"
-                    strokeDasharray={`${(countdownSecs / 10) * 94.25} 94.25`}
+                    strokeDasharray={`${(countdownSecs / COUNTDOWN_SECS) * 94.25} 94.25`}
                     transform="rotate(-90 18 18)"
                   />
                   <text x="18" y="22.5" textAnchor="middle" className={styles.countdownNum}>{countdownSecs}</text>
@@ -2123,6 +2178,26 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
               </div>
             </div>
           </div>
+        )}
+
+        {/* "Next episode" pill in the last 30 s (before the end-of-video countdown) */}
+        {nextEp && onNextEp && !showCountdown && !upNextDismissed && duration > 120
+          && duration - currentTime <= 30 && duration - currentTime > 1 && (
+          <UpNextPill
+            nextEp={nextEp}
+            onPlay={() => onNextEp()}
+            onDismiss={() => setUpNextDismissed(true)}
+          />
+        )}
+
+        {/* Episode drawer — reachable in fullscreen without exiting */}
+        {showEpisodes && episodes?.length > 0 && onSelectEpisode && (
+          <EpisodesDrawer
+            episodes={episodes}
+            activeIndex={activeEpisodeIndex}
+            onSelect={onSelectEpisode}
+            onClose={() => setShowEpisodes(false)}
+          />
         )}
 
         {/* Keyboard shortcut cheat-sheet — press ? to toggle */}
@@ -2183,19 +2258,19 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
                   <button className={styles.settingsMenuRow} onClick={() => setSettingsScreen('quality')}>
                     <span className={styles.settingsMenuLabel}>Quality</span>
                     <span className={styles.settingsMenuValue}>
-                      {qualityValue === 'auto' ? 'Auto' : (qualityOptions.find(o => o.value === qualityValue)?.label ?? qualityValue)}
+                      {qualityValue === 'auto' ? 'Auto' : qualityValue === 'saver' ? 'Data saver' : (qualityOptions.find(o => o.value === qualityValue)?.label ?? qualityValue)}
                     </span>
                     <ChevronRight size={14} className={styles.settingsMenuChevron} />
                   </button>
                 )}
                 <button
-                  className={`${styles.settingsMenuRow} ${!subtitleUrl ? styles.settingsMenuRowDisabled : ''}`}
-                  onClick={() => subtitleUrl && setSettingsScreen('subtitles')}
-                  disabled={!subtitleUrl}
+                  className={`${styles.settingsMenuRow} ${!hasSubs ? styles.settingsMenuRowDisabled : ''}`}
+                  onClick={() => hasSubs && setSettingsScreen('subtitles')}
+                  disabled={!hasSubs}
                 >
                   <span className={styles.settingsMenuLabel}>Subtitles</span>
-                  <span className={styles.settingsMenuValue}>{!subtitleUrl ? 'None' : subtitlesEnabled ? 'On' : 'Off'}</span>
-                  {subtitleUrl && <ChevronRight size={14} className={styles.settingsMenuChevron} />}
+                  <span className={styles.settingsMenuValue}>{!hasSubs ? 'None' : activeSubLabel}</span>
+                  {hasSubs && <ChevronRight size={14} className={styles.settingsMenuChevron} />}
                 </button>
                 {(onTheaterToggle || document.pictureInPictureEnabled || castAvailable) && (
                   <button className={styles.settingsMenuRow} onClick={() => setSettingsScreen('view')}>
@@ -2213,7 +2288,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
             {settingsScreen === 'speed' && (
               <>
                 <div className={styles.settingsSubHeader}>
-                  <button className={styles.settingsBackBtn} onClick={() => setSettingsScreen('home')}>
+                  <button className={styles.settingsBackBtn} onClick={() => setSettingsScreen('home')} aria-label="Back to settings">
                     <ArrowLeft size={15} />
                   </button>
                   <span className={styles.settingsSubTitle}>Playback Speed</span>
@@ -2223,6 +2298,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
                     <button
                       key={rate}
                       className={`${styles.settingsListRow} ${playbackRate === rate ? styles.settingsListRowActive : ''}`}
+                      aria-pressed={playbackRate === rate}
                       onClick={() => { setPlaybackRate(rate); setSettingsScreen('home') }}
                     >
                       <span className={styles.settingsListCheck}>
@@ -2239,16 +2315,23 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
             {settingsScreen === 'quality' && (
               <>
                 <div className={styles.settingsSubHeader}>
-                  <button className={styles.settingsBackBtn} onClick={() => setSettingsScreen('home')}>
+                  <button className={styles.settingsBackBtn} onClick={() => setSettingsScreen('home')} aria-label="Back to settings">
                     <ArrowLeft size={15} />
                   </button>
                   <span className={styles.settingsSubTitle}>Video Quality</span>
                 </div>
                 <div className={styles.settingsList}>
-                  {[{ value: 'auto', label: 'Auto' }, ...qualityOptions].map((opt) => (
+                  {[
+                    { value: 'auto', label: 'Auto' },
+                    ...(qualityOptions.some((o) => Number(o.label?.match?.(/\d+/)?.[0]) > DATA_SAVER_HEIGHT) || qualityOptions.length === 0
+                      ? [{ value: 'saver', label: `Data saver (up to ${DATA_SAVER_HEIGHT}p)` }]
+                      : []),
+                    ...qualityOptions,
+                  ].map((opt) => (
                     <button
                       key={opt.value}
                       className={`${styles.settingsListRow} ${qualityValue === opt.value ? styles.settingsListRowActive : ''}`}
+                      aria-pressed={qualityValue === opt.value}
                       onClick={() => { handleQualityChange(opt.value); setSettingsScreen('home') }}
                     >
                       <span className={styles.settingsListCheck}>
@@ -2265,22 +2348,38 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
             {settingsScreen === 'subtitles' && (
               <>
                 <div className={styles.settingsSubHeader}>
-                  <button className={styles.settingsBackBtn} onClick={() => setSettingsScreen('home')}>
+                  <button className={styles.settingsBackBtn} onClick={() => setSettingsScreen('home')} aria-label="Back to settings">
                     <ArrowLeft size={15} />
                   </button>
                   <span className={styles.settingsSubTitle}>Subtitles</span>
                 </div>
                 <div className={styles.settingsList}>
-                  {[{ id: false, label: 'Off' }, { id: true, label: 'On' }].map(({ id, label }) => (
+                  {[{ lang: null, label: 'Off' }, ...tracks].map(({ lang, label }) => (
                     <button
-                      key={label}
-                      className={`${styles.settingsListRow} ${subtitlesEnabled === id ? styles.settingsListRowActive : ''}`}
-                      onClick={() => { setSubtitlesEnabled(id); setSettingsScreen('home') }}
+                      key={lang ?? 'off'}
+                      className={`${styles.settingsListRow} ${activeSubLang === lang ? styles.settingsListRowActive : ''}`}
+                      aria-pressed={activeSubLang === lang}
+                      onClick={() => { chooseSubtitles(lang); setSettingsScreen('home') }}
                     >
                       <span className={styles.settingsListCheck}>
-                        {subtitlesEnabled === id && <Check size={13} />}
+                        {activeSubLang === lang && <Check size={13} />}
                       </span>
                       <span>{label}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className={styles.settingsSubHeader}>
+                  <span className={styles.settingsSubTitle}>Text size</span>
+                </div>
+                <div className={styles.captionSizeRow} role="group" aria-label="Subtitle text size">
+                  {CAPTION_SIZES.map(({ id, label }) => (
+                    <button
+                      key={id}
+                      className={`${styles.captionSizeBtn} ${prefs.captionSize === id ? styles.captionSizeBtnActive : ''}`}
+                      aria-pressed={prefs.captionSize === id}
+                      onClick={() => setPref('captionSize', id)}
+                    >
+                      {label}
                     </button>
                   ))}
                 </div>
@@ -2291,7 +2390,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
             {settingsScreen === 'view' && (
               <>
                 <div className={styles.settingsSubHeader}>
-                  <button className={styles.settingsBackBtn} onClick={() => setSettingsScreen('home')}>
+                  <button className={styles.settingsBackBtn} onClick={() => setSettingsScreen('home')} aria-label="Back to settings">
                     <ArrowLeft size={15} />
                   </button>
                   <span className={styles.settingsSubTitle}>View</span>

@@ -33,7 +33,8 @@ vi.mock('hls.js', () => {
   return { default: FakeHls }
 })
 
-import VideoPlayer, { applyQualityCap } from '../components/VideoPlayer.jsx'
+import VideoPlayer from '../components/VideoPlayer.jsx'
+import { applyQualityCap, effectiveCap } from '../components/player/quality'
 
 const URL_A = 'https://vz-test.b-cdn.net/bcdn_token=HS256-x&expires=1/guid/playlist.m3u8'
 const LEVELS = [{ height: 240 }, { height: 480 }, { height: 720 }, { height: 1080 }]
@@ -133,5 +134,78 @@ describe('mobile tap', () => {
     expect(window.HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1)
     expect(window.HTMLMediaElement.prototype.pause).not.toHaveBeenCalled()
     vi.useRealTimers()
+  })
+})
+
+describe('data saver', () => {
+  it('caps auto quality at 480p even when the plan allows more', () => {
+    const hls = { autoLevelCapping: -1, manualLevel: -1, set nextLevel(v) { this.manualLevel = v } }
+    const visible = applyQualityCap(hls, LEVELS, 1080, { dataSaver: true })
+    expect(hls.autoLevelCapping).toBe(1)                    // 480p
+    expect(visible.map((l) => l.height)).toEqual([240, 480, 720, 1080])   // manual picks still allowed
+  })
+
+  it('takes the lower of plan cap and data saver', () => {
+    expect(effectiveCap(360, true)).toBe(360)
+    expect(effectiveCap(null, true)).toBe(480)
+    expect(effectiveCap(720, false)).toBe(720)
+  })
+})
+
+describe('subtitles', () => {
+  const tracks = [
+    { lang: 'bn', label: 'বাংলা (Bengali)', url: 'https://x/bn.vtt' },
+    { lang: 'en', label: 'English', url: 'https://x/en.vtt' },
+  ]
+
+  beforeEach(() => localStorage.clear())
+
+  it('renders one track per language', () => {
+    const { container } = render(<VideoPlayer src={URL_A} storageKey="x" subtitleTracks={tracks} />)
+    const els = [...container.querySelectorAll('track')]
+    expect(els.map((t) => t.getAttribute('srclang'))).toEqual(['bn', 'en'])
+    expect(els.map((t) => t.getAttribute('label'))).toEqual(['বাংলা (Bengali)', 'English'])
+  })
+
+  it('offers each language in settings and remembers the choice', () => {
+    const { getByLabelText, getByText } = render(<VideoPlayer src={URL_A} storageKey="x" subtitleTracks={tracks} />)
+    fireEvent.click(getByLabelText('Subtitles: Off'))          // two languages → opens the picker
+    fireEvent.click(getByText('English'))
+    expect(JSON.parse(localStorage.getItem('dhara_player_prefs')).subtitleLang).toBe('en')
+    expect(getByLabelText('Subtitles: English')).toBeTruthy()
+  })
+})
+
+describe('portrait swipes', () => {
+  it('a vertical swipe does not change volume outside fullscreen', () => {
+    const orig = window.matchMedia
+    window.matchMedia = (q) => ({ matches: q.includes('portrait'), addEventListener() {}, removeEventListener() {} })
+    const { container } = render(<VideoPlayer src={URL_A} storageKey="x" />)
+    const video = container.querySelector('video:not([style])')
+    video.volume = 1
+    fireEvent.touchStart(video, { touches: [{ clientX: 300, clientY: 50 }] })
+    fireEvent.touchMove(video, { touches: [{ clientX: 300, clientY: 180 }] })
+    fireEvent.touchEnd(video, { changedTouches: [{ clientX: 300, clientY: 180 }] })
+    expect(video.volume).toBe(1)
+    window.matchMedia = orig
+  })
+})
+
+describe('fullscreen episode drawer', () => {
+  it('switches episode without leaving fullscreen', () => {
+    const onSelectEpisode = vi.fn()
+    const eps = [{ number: 1, title: 'Pilot' }, { number: 2, title: 'Second' }, { number: 3, title: 'Third' }]
+    const { container, queryByLabelText, getByLabelText } = render(
+      <VideoPlayer src={URL_A} storageKey="x" episodes={eps} activeEpisodeIndex={0} onSelectEpisode={onSelectEpisode} />,
+    )
+    expect(queryByLabelText('Episodes')).toBeNull()             // not shown in the page view
+
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => container.firstChild })
+    act(() => { document.dispatchEvent(new Event('fullscreenchange')) })
+
+    fireEvent.click(getByLabelText('Episodes'))
+    fireEvent.click(getByLabelText('Episode 3: Third'))
+    expect(onSelectEpisode).toHaveBeenCalledWith(2)
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => null })
   })
 })

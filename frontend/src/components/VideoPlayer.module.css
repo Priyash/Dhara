@@ -1686,3 +1686,55 @@
   75%  { opacity: 1; }
   100% { opacity: 0; }
 }
+
+/* ── Subtitles: size set from the player's Text size setting ──────────────── */
+.video::cue {
+  font-size: calc(1.15rem * var(--cue-scale, 1));
+  line-height: 1.35;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+}
+
+@media (min-width: 1024px) {
+  .video::cue { font-size: calc(1.45rem * var(--cue-scale, 1)); }
+}
+
+.fullscreen .video::cue { font-size: calc(1.8rem * var(--cue-scale, 1)); }
+
+.captionSizeRow {
+  display: flex;
+  gap: 6px;
+  padding: 4px 12px 12px;
+}
+
+.captionSizeBtn {
+  flex: 1;
+  padding: 7px 0;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.captionSizeBtnActive {
+  background: #fff;
+  border-color: #fff;
+  color: #000;
+}
+
+/* ── Keyboard focus rings ─────────────────────────────────────────────────── */
+.ctrlBtn:focus-visible,
+.settingsMenuRow:focus-visible,
+.settingsListRow:focus-visible,
+.settingsBackBtn:focus-visible,
+.captionSizeBtn:focus-visible,
+.countdownPlayNow:focus-visible,
+.countdownCancel:focus-visible,
+.skipIntroBtn:focus-visible,
+.centerPlayBtn:focus-visible {
+  outline: 2px solid #f9a8d4;
+  outline-offset: 2px;
+}

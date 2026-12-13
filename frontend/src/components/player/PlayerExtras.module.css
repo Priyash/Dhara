@@ -1,0 +1,125 @@
+/* Fullscreen episode drawer and the "next episode" pill. */
+
+.drawerBackdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  justify-content: flex-end;
+  touch-action: manipulation;
+}
+
+.drawer {
+  width: min(380px, 88%);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: rgba(12, 12, 16, 0.96);
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(12px);
+  color: #fff;
+  font-family: var(--font-body, 'DM Sans', sans-serif);
+}
+
+.drawerHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 16px 8px;
+}
+
+.drawerTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.drawerClose {
+  display: inline-flex;
+  padding: 8px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  cursor: pointer;
+}
+
+.drawerList {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 0 8px 16px;
+}
+
+.upNext {
+  position: absolute;
+  right: 16px;
+  bottom: 88px;
+  z-index: 12;
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 12px;
+  overflow: hidden;
+  background: rgba(15, 15, 20, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  font-family: var(--font-body, 'DM Sans', sans-serif);
+}
+
+.upNextPlay {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border: none;
+  background: none;
+  color: #fff;
+  text-align: left;
+  cursor: pointer;
+}
+
+.upNextPlay > span { display: grid; gap: 2px; }
+
+.upNextLabel {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #f9a8d4;
+}
+
+.upNextTitle {
+  font-size: 13px;
+  font-weight: 600;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upNextDismiss {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px;
+  border: none;
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+  background: none;
+  color: rgba(255, 255, 255, 0.7);
+  cursor: pointer;
+}
+
+.drawerClose:focus-visible,
+.upNextPlay:focus-visible,
+.upNextDismiss:focus-visible {
+  outline: 2px solid #f9a8d4;
+  outline-offset: 2px;
+}
+
+@media (max-width: 600px) {
+  .upNext { right: 10px; bottom: 72px; }
+  .upNextTitle { max-width: 150px; }
+}

@@ -183,6 +183,15 @@ export async function fetchContentById(id) {
   return normalizeItem(item)
 }
 
+/**
+ * Per-viewer state for the watch page: episode progress, the viewer's own
+ * rating and signed episode thumbnails. Auth required.
+ * @returns {Promise<{ progress: object[], userScore: number|null, episodeThumbs: Record<string, string> }>}
+ */
+export async function fetchWatchState(id) {
+  return request(`/api/content/${id}/watch-state`)
+}
+
 export async function fetchTrailerUrl(id) {
   return request(`/api/content/${id}/trailer`)
 }
