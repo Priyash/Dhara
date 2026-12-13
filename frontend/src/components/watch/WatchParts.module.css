@@ -161,6 +161,33 @@
   color: rgba(255, 255, 255, 0.7);
 }
 
+/* Three actions share one row on phones */
+@media (max-width: 767px) {
+  .actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .actionBtn { justify-content: center; padding: 0 10px; }
+}
+
+.ccChip {
+  margin-left: 10px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.14);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  color: #fff;
+}
+
+.starPicker {
+  display: flex;
+  gap: 4px;
+  margin-top: 10px;
+}
+
 /* ── Synopsis and facts ──────────────────────────────────────────────────── */
 .synopsisWrap { margin-top: 8px; }
 
@@ -173,7 +200,7 @@
 
 .synopsisClamped {
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -188,10 +215,36 @@
   cursor: pointer;
 }
 
+.castLine {
+  margin: 10px 0 0;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.castLine span { color: rgba(255, 255, 255, 0.5); }
+
+.details { margin-top: 12px; }
+
+.detailsSummary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 0;
+  list-style: none;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.detailsSummary::-webkit-details-marker { display: none; }
+.details[open] .detailsChevron { transform: rotate(180deg); }
+.detailsChevron { transition: transform 0.2s ease; }
+
 .facts {
   display: grid;
   gap: 8px;
-  margin: 16px 0 0;
+  margin: 8px 0 0;
   font-size: 14px;
 }
 
@@ -313,6 +366,21 @@
   font-size: 11px;
   font-weight: 700;
   color: #fff;
+}
+
+.epWatched {
+  position: absolute;
+  left: 6px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.72);
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
 }
 
 .epLock {
@@ -475,7 +543,112 @@
   font-weight: 400;
 }
 
+/* ── Episodes: "show all", empty state ───────────────────────────────────── */
+.showAllBtn {
+  width: 100%;
+  margin-top: 8px;
+  min-height: 40px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: #fff;
+  font: 600 14px/1 var(--font-body, sans-serif);
+  cursor: pointer;
+}
+
+.epEmpty {
+  margin: 0;
+  padding: 16px 0;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+/* ── Loading skeleton ────────────────────────────────────────────────────── */
+.skeletonPage {
+  min-height: 100dvh;
+  padding-top: var(--nav-height, 64px);
+  background: #000;
+}
+
+.skel {
+  border-radius: 8px;
+  background: linear-gradient(90deg, #121217 0%, #1c1c24 50%, #121217 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+
+.skelPlayer { aspect-ratio: 16 / 9; width: 100%; border-radius: 0; max-height: 70dvh; }
+.skelBody { display: grid; gap: 12px; padding: 20px 16px; max-width: 1080px; margin: 0 auto; }
+.skelTitle { height: 28px; width: 60%; }
+.skelLine { height: 14px; width: 100%; }
+.skelRow { display: flex; gap: 8px; }
+.skelPill { height: 40px; width: 110px; border-radius: 999px; }
+
+@keyframes shimmer {
+  from { background-position: 200% 0; }
+  to   { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skel { animation: none; }
+}
+
+/* ── Error page ──────────────────────────────────────────────────────────── */
+.errorPage {
+  min-height: 100dvh;
+  padding: calc(var(--nav-height, 64px) + 48px) 24px 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  background: #000;
+  color: #fff;
+}
+
+.errorIcon { color: rgba(255, 255, 255, 0.45); }
+
+.errorTitle {
+  margin: 16px 0 0;
+  font-family: var(--font-display, 'Playfair Display', serif);
+  font-size: 24px;
+}
+
+.errorBody {
+  margin: 8px 0 0;
+  max-width: 360px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.errorActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 24px;
+}
+
+.primaryBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: none;
+  background: #db2777;
+  color: #fff;
+  font: 700 14px/1 var(--font-body, sans-serif);
+  cursor: pointer;
+}
+
+.primaryBtn:hover { background: #be185d; }
+
 /* ── Keyboard focus ──────────────────────────────────────────────────────── */
+.primaryBtn:focus-visible,
+.showAllBtn:focus-visible,
+.detailsSummary:focus-visible,
 .actionBtn:focus-visible,
 .starBtn:focus-visible,
 .moreBtn:focus-visible,

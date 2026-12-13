@@ -59,5 +59,6 @@ export function progressForContent(watchProgress, contentId) {
       episodeNumber: p.episodeNumber ?? null,
       positionSecs:  Math.max(0, Math.floor(p.positionSecs || 0)),
       durationSecs:  Math.max(0, Math.floor(p.durationSecs || 0)),
+      updatedAt:     p.updatedAt ? new Date(p.updatedAt).toISOString() : null,
     }))
 }

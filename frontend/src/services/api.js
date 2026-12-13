@@ -1,5 +1,6 @@
 import { auth } from '../lib/firebase.js'
 import { signOut as firebaseSignOut } from 'firebase/auth'
+import { progressKey, readLocalProgress } from '../utils/progress'
 
 const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000'
 const SESSION_KEY = 'dhara:session-id'
@@ -136,9 +137,9 @@ export async function fetchContinueWatching({ signal } = {}) {
     // Prefer localStorage when it has a higher position — this wins the race
     // between Watch.jsx's unmount flush and Home.jsx's fetch, and also surfaces
     // in-session progress that hasn't been sent to the backend yet.
-    const localKey = `dhara_progress_${normalized._id || normalized.id}`
-    const localPos = parseFloat(localStorage.getItem(localKey) || '0')
-    const localDur = parseFloat(localStorage.getItem(`${localKey}_dur`) || '0')
+    const { seasonNumber = null, episodeNumber = null } = item._progress || {}
+    const { positionSecs: localPos, durationSecs: localDur } =
+      readLocalProgress(progressKey(normalized._id || normalized.id, seasonNumber, episodeNumber))
 
     const effectivePos = localPos > positionSecs ? localPos : positionSecs
     const effectiveDur = localDur > 0 ? localDur : durationSecs

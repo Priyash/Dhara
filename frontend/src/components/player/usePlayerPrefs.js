@@ -10,12 +10,20 @@ export const CAPTION_SIZES = [
   { id: 'l', label: 'Large' },
 ]
 
+/** Browser asked to save data (Save-Data header / Android data saver). */
+function browserSavesData() {
+  try { return navigator.connection?.saveData === true } catch { return false }
+}
+
 export function readPlayerPrefs() {
+  // Until the viewer picks a quality themselves, follow the browser's
+  // data-saving setting.
+  const defaults = { ...DEFAULTS, dataSaver: browserSavesData() }
   try {
     const stored = JSON.parse(localStorage.getItem(KEY) || '{}')
-    return { ...DEFAULTS, ...(stored && typeof stored === 'object' ? stored : {}) }
+    return { ...defaults, ...(stored && typeof stored === 'object' ? stored : {}) }
   } catch {
-    return { ...DEFAULTS }
+    return defaults
   }
 }
 

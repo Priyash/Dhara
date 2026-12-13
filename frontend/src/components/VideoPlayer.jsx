@@ -261,6 +261,14 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
   const [showEpisodes, setShowEpisodes] = useState(false)
   const [upNextDismissed, setUpNextDismissed] = useState(false)
 
+  // ── "Resumed at 12:30 · Start over" chip (non-blocking) ───────────────────
+  const [resumedAt, setResumedAt] = useState(null)
+  useEffect(() => {
+    if (resumedAt == null) return undefined
+    const t = setTimeout(() => setResumedAt(null), 10_000)
+    return () => clearTimeout(t)
+  }, [resumedAt])
+
   // ── Debug stats overlay ──────────────────────────────────────────────────────
   const [showStats, setShowStats] = useState(false)
 
@@ -420,7 +428,10 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
     if (!v) return
     if (STORAGE_KEY && !didSeek.current) {
       const saved = parseFloat(localStorage.getItem(STORAGE_KEY) || '0')
-      if (saved > 5 && isFinite(saved)) v.currentTime = saved
+      if (saved > 5 && isFinite(saved)) {
+        v.currentTime = saved
+        if (saved >= 30) setResumedAt(saved)
+      }
       didSeek.current = true
     }
     // Autoplay may be blocked until the user interacts — that's expected, so only
@@ -1153,7 +1164,10 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
       localStorage.removeItem(STORAGE_KEY)
       localStorage.removeItem(`${STORAGE_KEY}_dur`)
     }
-    if (nextEp && onNextEp) {
+    if (nextEp && onNextEp && nextEp.locked) {
+      // Next episode needs a subscription: offer it, never autoplay into a paywall
+      setShowCountdown(true)
+    } else if (nextEp && onNextEp) {
       setCountdownSecs(COUNTDOWN_SECS)
       setShowCountdown(true)
       countdownTimerRef.current = setInterval(() => {
@@ -2139,7 +2153,33 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
         </div>{/* end controlsBar */}
 
         {/* "Up next" episode countdown — bottom-right, appears after video ends */}
-        {showCountdown && nextEp && (
+        {showCountdown && nextEp?.locked && (
+          <div
+            className={styles.countdownOverlay}
+            onClick={(e) => e.stopPropagation()}
+            onTouchEnd={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-label="Next episode needs a subscription"
+          >
+            <div className={styles.countdownInner}>
+              <p className={styles.countdownLabel}>Up Next</p>
+              <p className={styles.countdownTitle}>
+                E{nextEp.number}{nextEp.title ? ` · ${nextEp.title}` : ''}
+              </p>
+              <p className={styles.countdownNote}>Subscribe to keep watching this series.</p>
+              <div className={styles.countdownBtnGroup}>
+                <button className={styles.countdownPlayNow} onClick={() => { setShowCountdown(false); onNextEp() }}>
+                  Subscribe
+                </button>
+                <button className={styles.countdownCancel} onClick={() => setShowCountdown(false)}>
+                  Not now
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {showCountdown && nextEp && !nextEp.locked && (
           <div
             className={styles.countdownOverlay}
             onClick={(e) => e.stopPropagation()}
@@ -2180,11 +2220,26 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
           </div>
         )}
 
+        {/* Resumed where the viewer left off — one tap to start over */}
+        {resumedAt != null && (
+          <div className={styles.resumeChip} role="status" onClick={(e) => e.stopPropagation()} onTouchEnd={(e) => e.stopPropagation()}>
+            <span>Resumed at {formatTime(resumedAt)}</span>
+            <button
+              type="button"
+              className={styles.resumeChipBtn}
+              onClick={() => { if (videoRef.current) videoRef.current.currentTime = 0; setResumedAt(null) }}
+            >
+              Start over
+            </button>
+          </div>
+        )}
+
         {/* "Next episode" pill in the last 30 s (before the end-of-video countdown) */}
         {nextEp && onNextEp && !showCountdown && !upNextDismissed && duration > 120
           && duration - currentTime <= 30 && duration - currentTime > 1 && (
           <UpNextPill
             nextEp={nextEp}
+            locked={Boolean(nextEp.locked)}
             onPlay={() => onNextEp()}
             onDismiss={() => setUpNextDismissed(true)}
           />
@@ -2341,6 +2396,9 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
                     </button>
                   ))}
                 </div>
+                {maxQualityHeight != null && maxQualityHeight < 1080 && (
+                  <p className={styles.settingsNote}>Your plan streams up to {maxQualityHeight}p.</p>
+                )}
               </>
             )}
 

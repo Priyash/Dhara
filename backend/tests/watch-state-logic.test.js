@@ -22,6 +22,11 @@ describe('buildEpisodeThumbs', () => {
 })
 
 describe('progressForContent', () => {
+  it('passes the update time through as ISO text', () => {
+    const [row] = progressForContent([{ contentId: 'a', positionSecs: 1, updatedAt: new Date('2026-12-01T10:00:00Z') }], 'a')
+    assert.equal(row.updatedAt, '2026-12-01T10:00:00.000Z')
+  })
+
   it('keeps only this title and clamps numbers', () => {
     const rows = progressForContent([
       { contentId: 'a', seasonNumber: 1, episodeNumber: 2, positionSecs: 61.7, durationSecs: 1200.2 },
@@ -29,8 +34,8 @@ describe('progressForContent', () => {
       { contentId: 'a', positionSecs: -3 },
     ], 'a')
     assert.deepEqual(rows, [
-      { seasonNumber: 1, episodeNumber: 2, positionSecs: 61, durationSecs: 1200 },
-      { seasonNumber: null, episodeNumber: null, positionSecs: 0, durationSecs: 0 },
+      { seasonNumber: 1, episodeNumber: 2, positionSecs: 61, durationSecs: 1200, updatedAt: null },
+      { seasonNumber: null, episodeNumber: null, positionSecs: 0, durationSecs: 0, updatedAt: null },
     ])
   })
 })

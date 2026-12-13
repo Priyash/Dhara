@@ -209,3 +209,37 @@ describe('fullscreen episode drawer', () => {
     Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => null })
   })
 })
+
+describe('resume', () => {
+  beforeEach(() => localStorage.clear())
+
+  it('resumes silently and offers Start over', () => {
+    localStorage.setItem('dhara_progress_t1', '754')
+    const { container, getByText } = render(<VideoPlayer src={URL_A} storageKey="t1" />)
+    const hls = mainHls()
+    hls.levels = LEVELS
+    act(() => hls.emit('mp', { levels: LEVELS }))
+    const video = container.querySelector('video:not([style])')
+    expect(video.currentTime).toBe(754)
+    expect(getByText('Resumed at 12:34')).toBeTruthy()
+    fireEvent.click(getByText('Start over'))
+    expect(video.currentTime).toBe(0)
+  })
+})
+
+describe('locked next episode', () => {
+  it('offers Subscribe instead of autoplaying into a paywall', () => {
+    vi.useFakeTimers()
+    const onNextEp = vi.fn()
+    const { container, getByText } = render(
+      <VideoPlayer src={URL_A} storageKey="t2" nextEp={{ number: 2, title: 'Two', locked: true }} onNextEp={onNextEp} />,
+    )
+    const video = container.querySelector('video:not([style])')
+    fireEvent.ended(video)
+    act(() => { vi.advanceTimersByTime(15_000) })
+    expect(onNextEp).not.toHaveBeenCalled()
+    fireEvent.click(getByText('Subscribe'))
+    expect(onNextEp).toHaveBeenCalledTimes(1)
+    vi.useRealTimers()
+  })
+})
