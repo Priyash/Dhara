@@ -7,6 +7,7 @@ import { fetchContentById, fetchStreamUrl, saveWatchProgress, recordView, fetchC
 import { useStore } from '../store/useStore'
 import { cloudinaryTransform } from '../services/cloudinary'
 import styles from './Watch.module.css'
+import { readStoredStreamSession, storeStreamSession, clearStreamSession } from '../utils/streamSession'
 
 function formatTime(secs) {
   if (!secs || !isFinite(secs)) return ''
@@ -120,6 +121,17 @@ export default function Watch() {
     setResumePos(saved.positionSecs)
   }, [content, user, id, activeEp])
 
+  // Applies a /stream response. The session id is also kept in sessionStorage
+  // so a page refresh can hand it back as `replace` (see utils/streamSession).
+  const applyStream = useCallback(({ hlsUrl: url, mp4Url: m4u, sessionId: sid, maxQualityHeight: mqh, tier: t }) => {
+    setMaxQualityHeight(mqh ?? null)
+    setStreamTier(t ?? null)
+    setMp4Url(m4u ?? null)
+    setHlsUrl(url)
+    setSessionId(sid ?? null)
+    storeStreamSession(sid ?? null)
+  }, [])
+
   useEffect(() => {
     if (!content || !isLoggedIn) return
     if (!user?.emailVerified) return
@@ -137,14 +149,8 @@ export default function Watch() {
     setMp4Url(null)
     setSessionId(null)
     setStreamError(null)
-    fetchStreamUrl(id, epNumber, seNumber)
-      .then(({ hlsUrl, mp4Url: m4u, sessionId: sid, maxQualityHeight: mqh, tier: t }) => {
-        setHlsUrl(hlsUrl)
-        setMp4Url(m4u ?? null)
-        setSessionId(sid ?? null)
-        setMaxQualityHeight(mqh ?? null)
-        setStreamTier(t ?? null)
-      })
+    fetchStreamUrl(id, epNumber, seNumber, readStoredStreamSession())
+      .then(applyStream)
       .catch((err) => {
         if (err.message?.includes('TOO_MANY_STREAMS') || err.message?.includes('concurrent stream')) {
           setStreamError(err.message)
@@ -152,7 +158,7 @@ export default function Watch() {
           setStreamError('Video temporarily unavailable · We\'re working on it')
         }
       })
-  }, [content, id, activeSeason, activeEp, isLoggedIn, isSubscribed, user?.emailVerified])
+  }, [content, id, activeSeason, activeEp, isLoggedIn, isSubscribed, user?.emailVerified, applyStream])
 
   // Heartbeat: keeps the stream session alive while the player is open.
   // 60s interval (up from 30s): at 50K concurrent viewers this halves the heartbeat
@@ -165,6 +171,7 @@ export default function Watch() {
     }, 60_000)
     return () => {
       clearInterval(interval)
+      clearStreamSession(sessionId)
       endStreamSession(sessionId).catch(() => {})
     }
   }, [sessionId])
@@ -551,14 +558,8 @@ export default function Watch() {
                 setHlsUrl(null)
                 setMp4Url(null)
                 setSessionId(null)
-                fetchStreamUrl(id, epNumber, seNumber)
-                  .then(({ hlsUrl, mp4Url: m4u, sessionId: sid, maxQualityHeight: mqh, tier: t }) => {
-                    setHlsUrl(hlsUrl)
-                    setMp4Url(m4u ?? null)
-                    setSessionId(sid ?? null)
-                    setMaxQualityHeight(mqh ?? null)
-                    setStreamTier(t ?? null)
-                  })
+                fetchStreamUrl(id, epNumber, seNumber, readStoredStreamSession())
+                  .then(applyStream)
                   .catch((err) => {
                     if (err.message?.includes('TOO_MANY_STREAMS') || err.message?.includes('concurrent stream')) {
                       setStreamError(err.message)

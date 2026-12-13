@@ -112,6 +112,22 @@ const WATERMARK_POSITIONS = [
   { bottom: '22%', left: '50%', transform: 'translateX(-50%)' },
 ]
 
+/**
+ * Caps hls.js automatic quality at the plan's max height and returns the levels
+ * the viewer may pick manually. If a manual pick is above the cap, drops back to
+ * auto so the cap is enforced.
+ */
+export function applyQualityCap(hls, levels, maxQualityHeight) {
+  if (maxQualityHeight === null || maxQualityHeight === undefined || !levels.length) {
+    hls.autoLevelCapping = -1
+    return levels
+  }
+  const capIdx = levels.reduce((best, l, i) => ((l.height ?? 0) <= maxQualityHeight ? i : best), -1)
+  hls.autoLevelCapping = capIdx >= 0 ? capIdx : 0
+  if (hls.manualLevel > hls.autoLevelCapping) hls.nextLevel = -1
+  return levels.filter((l) => (l.height ?? 0) <= maxQualityHeight)
+}
+
 export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storageKey, maxQualityHeight = null, onPlayingChange, onBack, nextEp, onNextEp, introStart, introEnd, subtitleUrl, isLive, theaterMode, onTheaterToggle, onVideoEnded, watermarkText, fillContainer = false }) {
   const videoRef    = useRef(null)
   const containerRef= useRef(null)
@@ -193,6 +209,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
 
   // ── Double-click / double-tap detection ────────────────────────────────────
   const clickTimerRef = useRef(null)
+  const lastTouchEndAtRef = useRef(0)
   const tapCountRef   = useRef(0)
   const tapTimerRef   = useRef(null)
 
@@ -210,6 +227,12 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
 
   // ── showHint ref (avoids adding showHint to attachHlsSource deps) ───────────
   const showHintRef = useRef(null)
+
+  // ── Plan quality cap ref. attachHlsSource is memoised, so reading the prop
+  //    directly would freeze whatever value it had on first render (null while
+  //    the stream URL is still loading) and the cap would never apply. ─────────
+  const maxQualityHeightRef = useRef(maxQualityHeight)
+  maxQualityHeightRef.current = maxQualityHeight
 
   // ── Quality switch toast helpers ─────────────────────────────────────────────
   const prevQualityHeightRef = useRef(null)
@@ -423,20 +446,11 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
 
     hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
       const levels = data.levels || []
+      const maxQualityHeight = maxQualityHeightRef.current
 
-      // Apply plan quality cap: find the highest allowed level index
-      if (maxQualityHeight !== null && levels.length > 0) {
-        const capIdx = levels.reduce((best, l, i) => {
-          return (l.height ?? 0) <= maxQualityHeight ? i : best
-        }, -1)
-        hls.autoLevelCapping = capIdx >= 0 ? capIdx : 0
-      }
-
-      // Only expose capped levels in the quality picker
-      const visibleLevels = maxQualityHeight !== null
-        ? levels.filter((l) => (l.height ?? 0) <= maxQualityHeight)
-        : levels
-      setQualityOptions(visibleLevels.map((l, i) => ({ value: String(levels.indexOf(l)), label: qualityLabel(l) })))
+      // Apply plan quality cap and expose only the allowed levels in the picker
+      const visibleLevels = applyQualityCap(hls, levels, maxQualityHeight)
+      setQualityOptions(visibleLevels.map((l) => ({ value: String(levels.indexOf(l)), label: qualityLabel(l) })))
       setQualityValue('auto')
       setActiveQualityLabel(visibleLevels.length ? `Auto · ${visibleLevels.length} levels` : 'Auto')
 
@@ -549,16 +563,29 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
     return attachNativeSource(v, src)
   }, [src, mp4FallbackUrl, cleanupHls, attachHlsSource, attachNativeSource])
 
+  // Re-apply the plan cap if it changes while a stream is attached (e.g. the
+  // cap arrives after the manifest, or the user's plan changes mid-session).
+  useEffect(() => {
+    const hls = hlsRef.current
+    if (!hls || !hls.levels?.length) return
+    const levels = hls.levels
+    const visibleLevels = applyQualityCap(hls, levels, maxQualityHeight)
+    setQualityOptions(visibleLevels.map((l) => ({ value: String(levels.indexOf(l)), label: qualityLabel(l) })))
+  }, [maxQualityHeight])
+
   // Clear all thumbnail caches when src changes
   useEffect(() => {
     imgCacheRef.current.clear()
     clearFrameCache(frameCacheRef.current)
   }, [src])
 
-  // Load src into the hidden thumbnail video (crossOrigin allows canvas capture)
+  // Load src into the hidden thumbnail video (crossOrigin allows canvas capture).
+  // Deferred until the user first hovers/touches the progress bar: starting it on
+  // mount meant every viewer downloaded a second copy of the stream (extra CDN
+  // bandwidth) whether or not they ever scrubbed.
   useEffect(() => {
     const tv = thumbVideoRef.current
-    if (!tv || !src) return
+    if (!tv || !src || !progressTouched) return
     if (thumbHlsRef.current) { thumbHlsRef.current.destroy(); thumbHlsRef.current = null }
 
     if (isHlsSource(src) && Hls.isSupported()) {
@@ -579,7 +606,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
       tv.src = src
     }
     return () => { if (thumbHlsRef.current) { thumbHlsRef.current.destroy(); thumbHlsRef.current = null } }
-  }, [src])
+  }, [src, progressTouched])
 
   useEffect(() => {
     if (playing) {
@@ -1288,15 +1315,22 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
   // Page Visibility: drop to the lowest HLS level while backgrounded (tab switch,
   // app minimized, screen off) to save battery/data, then restore whatever level
   // (auto or a manual pick) was active before backgrounding once visible again.
+  //
+  // - Uses nextLevel, not currentLevel: the currentLevel setter flushes the
+  //   buffer and forces a rebuffer on every tab switch.
+  // - Remembers manualLevel (-1 = auto). The currentLevel getter returns the
+  //   playing index even in auto mode, so restoring it locked ABR off for good.
+  // - Skips picture-in-picture, where the page is hidden but the video is not.
   useEffect(() => {
     const onVisibility = () => {
       const hls = hlsRef.current
       if (!hls || !hls.levels?.length) return
       if (document.hidden) {
-        hiddenPrevLevelRef.current = hls.currentLevel
-        hls.currentLevel = 0
+        if (document.pictureInPictureElement) return
+        hiddenPrevLevelRef.current = hls.manualLevel
+        hls.nextLevel = 0
       } else if (hiddenPrevLevelRef.current !== null) {
-        hls.currentLevel = hiddenPrevLevelRef.current
+        hls.nextLevel = hiddenPrevLevelRef.current
         hiddenPrevLevelRef.current = null
       }
     }
@@ -1530,6 +1564,9 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
 
   // Double-click to fullscreen; single-click to play/pause
   const handleVideoAreaClick = () => {
+    // Belt-and-braces for browsers that still emit a click after a cancelled
+    // touchend: touch input is fully handled by handleTouchEndPlayer.
+    if (Date.now() - lastTouchEndAtRef.current < 700) return
     if (clickTimerRef.current) {
       clearTimeout(clickTimerRef.current)
       clickTimerRef.current = null
@@ -1557,9 +1594,8 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
     touchOnControlRef.current = false
 
     resetIdleTimer()
-    // Suppress the synthetic click the browser fires after touchend — our
-    // own tap/double-tap/swipe logic already handles the interaction.
-    e.preventDefault()
+    // Note: preventDefault() here is a no-op — React registers touchstart as a
+    // passive listener. The synthetic click is suppressed in touchend instead.
     const touch = e.touches[0]
     gestureStartRef.current = { x: touch.clientX, y: touch.clientY }
     gestureTypeRef.current  = null
@@ -1627,6 +1663,11 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
       touchOnControlRef.current = false
       return
     }
+    // Our tap/double-tap/swipe logic owns this touch. Cancelling touchend stops
+    // the browser's follow-up click, which would otherwise reach
+    // handleVideoAreaClick and run togglePlay() a second time (net: nothing).
+    if (e.cancelable) e.preventDefault()
+    lastTouchEndAtRef.current = Date.now()
     clearTimeout(longPressTimerRef.current)
     const type = gestureTypeRef.current
     gestureTypeRef.current  = null
@@ -1651,7 +1692,8 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
     // Tap / double-tap
     resetIdleTimer()
     const v = videoRef.current
-    if (!v || !duration) return
+    if (!v) return
+    if (!duration) { togglePlay(); return }   // metadata not loaded yet — plain tap = play/pause
     const touch = e.changedTouches[0]
     const rect  = containerRef.current?.getBoundingClientRect()
     if (!rect) return
@@ -1717,7 +1759,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
         />
       )}
       {/* Hidden video used only for cross-origin thumbnail capture */}
-      <video ref={thumbVideoRef} style={{ display: 'none' }} crossOrigin="anonymous" muted playsInline preload="auto" />
+      <video ref={thumbVideoRef} style={{ display: 'none' }} crossOrigin="anonymous" muted playsInline preload="metadata" />
       <canvas ref={ambientCanvasRef} width={4} height={3} style={{ display: 'none' }} aria-hidden="true" />
 
       {/* ── Video area ── */}

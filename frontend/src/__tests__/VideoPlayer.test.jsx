@@ -1,0 +1,137 @@
+import { render, act, fireEvent } from '@testing-library/react'
+import { vi } from 'vitest'
+
+// Minimal hls.js stand-in that records what the player does to it.
+const instances = []
+vi.mock('hls.js', () => {
+  class FakeHls {
+    static isSupported() { return true }
+    static Events = { MANIFEST_PARSED: 'mp', LEVEL_SWITCHED: 'ls', FRAG_LOADED: 'fl', ERROR: 'err' }
+    static ErrorTypes = { NETWORK_ERROR: 'net', MEDIA_ERROR: 'media' }
+    constructor(cfg) {
+      this.cfg = cfg
+      this.handlers = {}
+      this.autoLevelCapping = -1
+      this.manualLevel = -1
+      this.levels = []
+      this.nextLevelCalls = []
+      this.currentLevelCalls = []
+      instances.push(this)
+    }
+    set nextLevel(v) { this.nextLevelCalls.push(v); this.manualLevel = v }
+    get nextLevel() { return this.manualLevel }
+    set currentLevel(v) { this.currentLevelCalls.push(v); this.manualLevel = v }
+    get currentLevel() { return 3 }   // real hls.js returns the playing index, even in auto
+    loadSource(u) { this.src = u }
+    attachMedia() {}
+    on(ev, fn) { (this.handlers[ev] ||= []).push(fn) }
+    emit(ev, data) { (this.handlers[ev] || []).forEach((fn) => fn(ev, data)) }
+    destroy() {}
+    startLoad() {}
+    recoverMediaError() {}
+  }
+  return { default: FakeHls }
+})
+
+import VideoPlayer, { applyQualityCap } from '../components/VideoPlayer.jsx'
+
+const URL_A = 'https://vz-test.b-cdn.net/bcdn_token=HS256-x&expires=1/guid/playlist.m3u8'
+const LEVELS = [{ height: 240 }, { height: 480 }, { height: 720 }, { height: 1080 }]
+const mainHls = () => instances.filter((h) => h.cfg?.enableWorker === true).at(-1)
+const thumbHls = () => instances.filter((h) => h.cfg?.enableWorker === false)
+
+beforeAll(() => {
+  window.HTMLMediaElement.prototype.play = vi.fn(function play() {
+    Object.defineProperty(this, 'paused', { configurable: true, value: false })
+    return Promise.resolve()
+  })
+  window.HTMLMediaElement.prototype.pause = vi.fn(function pause() {
+    Object.defineProperty(this, 'paused', { configurable: true, value: true })
+  })
+  window.HTMLMediaElement.prototype.load = vi.fn()
+  window.matchMedia ||= () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+})
+
+beforeEach(() => {
+  instances.length = 0
+  vi.clearAllMocks()
+})
+
+describe('plan quality cap', () => {
+  it('applies the cap when it arrives together with src after mount', () => {
+    const { rerender } = render(<VideoPlayer src={null} maxQualityHeight={null} storageKey="x" />)
+    rerender(<VideoPlayer src={URL_A} maxQualityHeight={480} storageKey="x" />)
+    const hls = mainHls()
+    hls.levels = LEVELS
+    act(() => hls.emit('mp', { levels: LEVELS }))
+    expect(hls.autoLevelCapping).toBe(1)
+  })
+
+  it('re-applies when the cap changes while playing', () => {
+    const { rerender } = render(<VideoPlayer src={URL_A} maxQualityHeight={null} storageKey="x" />)
+    const hls = mainHls()
+    hls.levels = LEVELS
+    act(() => hls.emit('mp', { levels: LEVELS }))
+    expect(hls.autoLevelCapping).toBe(-1)
+    rerender(<VideoPlayer src={URL_A} maxQualityHeight={720} storageKey="x" />)
+    expect(hls.autoLevelCapping).toBe(2)
+  })
+
+  it('drops a manual pick above the cap back to auto', () => {
+    const hls = { autoLevelCapping: -1, manualLevel: 3, set nextLevel(v) { this.manualLevel = v } }
+    const visible = applyQualityCap(hls, LEVELS, 480)
+    expect(visible.map((l) => l.height)).toEqual([240, 480])
+    expect(hls.manualLevel).toBe(-1)
+  })
+})
+
+describe('scrub-preview stream', () => {
+  it('is not loaded until the progress bar is touched', () => {
+    render(<VideoPlayer src={URL_A} storageKey="x" />)
+    expect(thumbHls()).toHaveLength(0)
+  })
+})
+
+describe('background tab', () => {
+  function setHidden(hidden) {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+  }
+
+  it('restores auto quality after returning, without flushing the buffer', () => {
+    render(<VideoPlayer src={URL_A} storageKey="x" />)
+    const hls = mainHls()
+    hls.levels = LEVELS
+    act(() => hls.emit('mp', { levels: LEVELS }))
+
+    setHidden(true)
+    setHidden(false)
+
+    expect(hls.nextLevelCalls).toEqual([0, -1])
+    expect(hls.manualLevel).toBe(-1)          // auto again
+    expect(hls.currentLevelCalls).toEqual([])  // no immediate (flushing) switch
+  })
+})
+
+describe('mobile tap', () => {
+  it('a single tap toggles playback once', async () => {
+    vi.useFakeTimers()
+    const { container } = render(<VideoPlayer src={URL_A} storageKey="x" />)
+    const video = container.querySelector('video:not([style])')
+    Object.defineProperty(video, 'duration', { configurable: true, value: 120 })
+    Object.defineProperty(video, 'paused', { configurable: true, value: true })
+    fireEvent.loadedMetadata(video)
+    window.HTMLMediaElement.prototype.play.mockClear()
+    window.HTMLMediaElement.prototype.pause.mockClear()
+
+    fireEvent.touchStart(video, { touches: [{ clientX: 100, clientY: 50 }] })
+    const touchEnd = fireEvent.touchEnd(video, { changedTouches: [{ clientX: 100, clientY: 50 }] })
+    fireEvent.click(video)   // the browser's follow-up click
+    act(() => { vi.advanceTimersByTime(400) })
+
+    expect(touchEnd).toBe(false)   // touchend was cancelled → no synthetic click
+    expect(window.HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1)
+    expect(window.HTMLMediaElement.prototype.pause).not.toHaveBeenCalled()
+    vi.useRealTimers()
+  })
+})

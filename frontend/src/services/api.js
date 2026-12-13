@@ -187,10 +187,16 @@ export async function fetchTrailerUrl(id) {
   return request(`/api/content/${id}/trailer`)
 }
 
-export async function fetchStreamUrl(contentId, episodeNumber = null, seasonNumber = null) {
+/**
+ * @param {string|null} replaceSessionId  The stream session this tab is leaving
+ *   (previous episode, or the session from before a page refresh). The server
+ *   drops it before checking the plan's concurrent-stream limit.
+ */
+export async function fetchStreamUrl(contentId, episodeNumber = null, seasonNumber = null, replaceSessionId = null) {
   const params = new URLSearchParams()
   if (episodeNumber != null) params.set('episode', episodeNumber)
   if (seasonNumber  != null) params.set('season',  seasonNumber)
+  if (replaceSessionId)      params.set('replace', replaceSessionId)
   const qs = params.toString() ? `?${params.toString()}` : ''
   return request(`/api/content/${contentId}/stream${qs}`)
 }
