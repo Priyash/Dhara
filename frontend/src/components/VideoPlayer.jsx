@@ -1,15 +1,47 @@
-import { useRef, useState, useEffect, useCallback } from 'react'
+import { useRef, useState, useEffect, useCallback, useMemo } from 'react'
 import Hls from 'hls.js'
 import {
   Play, Pause, Volume2, VolumeX, Maximize, Minimize,
-  SkipBack, SkipForward, Settings, Loader2, RotateCcw, PictureInPicture2,
-  Airplay, ArrowLeft, Captions, MonitorPlay, ChevronRight, Check, ListVideo,
+  SkipForward, Settings, Loader2, RotateCcw, PictureInPicture2,
+  Airplay, ArrowLeft, Captions, MonitorPlay, ChevronRight, Check, ListVideo, Lock,
 } from 'lucide-react'
 import styles from './VideoPlayer.module.css'
 import { applyQualityCap, DATA_SAVER_HEIGHT } from './player/quality'
 import { usePlayerPrefs, CAPTION_SIZES } from './player/usePlayerPrefs'
 import EpisodesDrawer from './player/EpisodesDrawer'
 import UpNextPill from './player/UpNextPill'
+import { useMediaQuery } from '../hooks/useMediaQuery'
+import { usableChapters, chapterIndexAt } from '../utils/chapters'
+
+// Phone held sideways: the player fills the screen, like full screen.
+const LANDSCAPE_PHONE = '(orientation: landscape) and (max-height: 500px)'
+
+/** Circular arrow with "10" inside — rewind / forward 10 seconds. */
+function Seek10Icon({ forward = false, size = 22 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {forward
+        ? <><path d="M20 12a8 8 0 1 1-2.4-5.7" /><path d="M20 4v4.5h-4.5" /></>
+        : <><path d="M4 12a8 8 0 1 0 2.4-5.7" /><path d="M4 4v4.5h4.5" /></>}
+      <text x="12" y="15.5" textAnchor="middle" fontSize="7" fontWeight="700" fill="currentColor" stroke="none">10</text>
+    </svg>
+  )
+}
+
+/** Icon with a short word under it — the labelled buttons in the control deck. */
+function DeckButton({ icon, label, ariaLabel, active = false, className = '', ...rest }) {
+  return (
+    <button
+      type="button"
+      className={`${styles.labelBtn} ${active ? styles.labelBtnOn : ''} ${className}`}
+      aria-label={ariaLabel || label}
+      {...rest}
+    >
+      {icon}
+      <span className={styles.labelText} aria-hidden="true">{label}</span>
+    </button>
+  )
+}
 
 const COUNTDOWN_SECS = 8
 const CAPTION_SCALE = { s: 0.8, m: 1, l: 1.3 }
@@ -22,14 +54,6 @@ function formatTime(secs) {
   return h > 0 ? `${h}:${m.toString().padStart(2, '0')}:${s}` : `${m}:${s}`
 }
 
-function formatRemaining(secs) {
-  if (!isFinite(secs) || secs <= 0) return ''
-  const h = Math.floor(secs / 3600)
-  const m = Math.floor((secs % 3600) / 60)
-  if (h > 0) return `${h}h ${m}m left`
-  if (m > 0) return `${m}m left`
-  return `${Math.floor(secs)}s left`
-}
 
 function gcd(a, b) { return b ? gcd(b, a % b) : a }
 
@@ -124,7 +148,7 @@ const WATERMARK_POSITIONS = [
  * @param {string} [subtitleUrl]  Legacy single track; used when subtitleTracks is not given
  * @param {object[]} [episodes]   Episodes for the fullscreen drawer ({ number, title, duration, thumbUrl, progress })
  */
-export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storageKey, maxQualityHeight = null, onPlayingChange, onBack, nextEp, onNextEp, introStart, introEnd, subtitleUrl, subtitleTracks, episodes = null, activeEpisodeIndex = 0, onSelectEpisode = null, isLive, theaterMode, onTheaterToggle, onVideoEnded, watermarkText, fillContainer = false }) {
+export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storageKey, maxQualityHeight = null, onPlayingChange, onBack, nextEp, onNextEp, introStart, introEnd, subtitleUrl, subtitleTracks, episodes = null, activeEpisodeIndex = 0, onSelectEpisode = null, isLive, theaterMode, onTheaterToggle, onVideoEnded, watermarkText, fillContainer = false, chapters = null, compactControls = false, onShowEpisodes = null }) {
   const videoRef    = useRef(null)
   const containerRef= useRef(null)
   const progressRef = useRef(null)
@@ -155,6 +179,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
   const [volume,           setVolume]           = useState(1)
   const [muted,            setMuted]            = useState(false)
   const [fullscreen,       setFullscreen]       = useState(false)
+  const landscapePhone = useMediaQuery(LANDSCAPE_PHONE)
   const [buffered,         setBuffered]         = useState(0)
   const [buffering,        setBuffering]        = useState(false)
   const [showSettings,     setShowSettings]     = useState(false)
@@ -310,6 +335,12 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
   const progress  = duration ? (currentTime / duration) * 100 : 0
   const bufferPct = duration ? (buffered  / duration) * 100 : 0
   const remaining = duration - currentTime
+
+  // Named chapters (when the title has them): markers on the timeline and the
+  // name of the chapter that is playing.
+  const chapterList    = useMemo(() => usableChapters(chapters, duration), [chapters, duration])
+  const chapterIdx     = chapterIndexAt(chapterList, currentTime)
+  const currentChapter = chapterIdx >= 0 ? chapterList[chapterIdx] : null
 
   const STORAGE_KEY = storageKey ? `dhara_progress_${storageKey}` : null
 
@@ -1195,6 +1226,13 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
   }, [])
 
   useEffect(() => () => clearTimeout(idleTimerRef.current), [])
+
+  // Full screen / phone sideways: start the idle countdown as soon as the video
+  // plays there, so the deck slides away even if the viewer never touches it.
+  const autoHideMode = fullscreen || landscapePhone
+  useEffect(() => {
+    if (autoHideMode && playing) resetIdleTimer()
+  }, [autoHideMode, playing, resetIdleTimer])
   useEffect(() => () => clearTimeout(bufferingTimerRef.current), [])
 
   // Sync refs so keyboard handler always has fresh values without stale closures
@@ -1796,12 +1834,22 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
     })
   }
 
-  const controlsVisible = showControls || !playing || isDragging
+  // Controls sit in a deck below the picture. On the page it is always shown;
+  // in full screen (and a phone held sideways) it slides away when idle and
+  // the picture grows back to full size.
+  const autoHide        = fullscreen || landscapePhone
+  const chromeAwake     = showControls || !playing || isDragging
+  const controlsVisible = !autoHide || chromeAwake
+  const compact         = compactControls && !autoHide
+  const showEpisodesBtn = autoHide
+    ? Boolean(episodes?.length > 1 && onSelectEpisode)
+    : Boolean(onShowEpisodes)
+  const subsShortLabel  = !hasSubs ? 'Subtitles' : subtitlesEnabled ? activeSubLabel : 'Subtitles'
 
   return (
     <div
       ref={containerRef}
-      className={`${styles.wrapper} ${fullscreen ? styles.fullscreen : ''} ${fillContainer ? styles.wrapperFill : ''}`}
+      className={`${styles.wrapper} ${fullscreen ? styles.fullscreen : ''} ${fillContainer ? styles.wrapperFill : ''} ${autoHide ? styles.wrapperAutoHide : ''} ${chromeAwake ? '' : styles.idle}`}
       style={{ '--cue-scale': CAPTION_SCALE[prefs.captionSize] ?? 1 }}
     >
       {/* Ambient glow — live color when playing, blurred poster when paused */}
@@ -1831,24 +1879,22 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
         onMouseLeave={() => { setVideoHovered(false); setShowControls(true); clearTimeout(idleTimerRef.current) }}
         onMouseMove={resetIdleTimer}
       >
-        {/* Back button + title — visible whenever controls are visible */}
-        {(onBack || title) && (
-          <div className={`${styles.titleOverlay} ${controlsVisible ? styles.titleOverlayVisible : ''}`}>
-            {onBack && (
-              <button
-                className={styles.backOverlayBtn}
-                onClick={(e) => { e.stopPropagation(); onBack() }}
-                aria-label="Go back"
-              >
-                <ArrowLeft size={20} />
-              </button>
-            )}
-            {title && <p className={styles.titleOverlayText}>{title}</p>}
-          </div>
+        {/* Back — a small round button in the corner that fades with the controls.
+            The title lives in the deck (full screen) or on the page below. */}
+        {onBack && (
+          <button
+            className={`${styles.backOverlayBtn} ${chromeAwake ? styles.backOverlayVisible : ''}`}
+            onClick={(e) => { e.stopPropagation(); onBack() }}
+            onTouchEnd={(e) => e.stopPropagation()}
+            aria-label="Go back"
+          >
+            <ArrowLeft size={20} />
+          </button>
         )}
 
-        {/* Large center play button — shown when paused */}
-        {!playing && !playerError && (
+        {/* Large center play button — before the first play, and when paused in
+            full screen; on the page the deck's play button is right below. */}
+        {!playing && !playerError && (currentTime < 0.5 || autoHide) && (
           <button
             className={styles.centerPlayBtn}
             onClick={(e) => { e.stopPropagation(); togglePlay() }}
@@ -2020,137 +2066,6 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
             {watermarkText}
           </div>
         )}
-
-        {/* ── Controls overlay — inside video area ── */}
-        <div
-          className={`${styles.controlsBar} ${controlsVisible ? styles.controlsVisible : styles.controlsHidden}`}
-          onClick={(e) => e.stopPropagation()}
-          onTouchStart={(e) => e.stopPropagation()}
-          onTouchEnd={(e) => e.stopPropagation()}
-        >
-        {/* Progress row */}
-        <div className={styles.progressRow}>
-          <span className={styles.timeElapsed}>{formatTime(currentTime)}</span>
-          {playbackRate !== 1 && (
-            <span className={styles.speedBadge}>{playbackRate}×</span>
-          )}
-
-          <div
-            ref={progressRef}
-            className={`${styles.progressTrack} ${isDragging ? styles.progressDragging : ''}`}
-            onMouseDown={handleDragStart}
-            onTouchStart={(e) => { e.stopPropagation(); handleDragStart(e) }}
-            onTouchEnd={(e) => e.stopPropagation()}
-            onMouseMove={handleProgressHover}
-            onMouseLeave={clearHoverPreview}
-            onClick={handleProgressClick}
-            role="slider"
-            tabIndex={0}
-            aria-label="Seek"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(progress)}
-            aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}`}
-          >
-            <div className={styles.progressBuffer} style={{ width: `${bufferPct}%` }} />
-            <div ref={fillRef}  className={styles.progressFill}  style={{ width: `${progress}%` }} />
-            <div ref={thumbRef} className={`${styles.progressThumb} ${isDragging ? styles.progressThumbDragging : ''}`} style={{ left: `${progress}%` }} />
-            {duration > 600 && Array.from({ length: 9 }, (_, i) => (
-              <div key={i} className={styles.chapterMark} style={{ left: `${(i + 1) * 10}%` }} />
-            ))}
-
-            {hoverTime !== null && (
-              <div
-                className={styles.progressTooltip}
-                style={{ left: `clamp(80px, ${hoverPct}%, calc(100% - 80px))` }}
-              >
-                <canvas ref={thumbnailRef} className={styles.thumbnailCanvas} width={160} height={90} />
-                <span className={styles.tooltipTime}>{formatTime(hoverTime)}</span>
-              </div>
-            )}
-          </div>
-
-          {isLive ? (
-            <div className={styles.livePill}>
-              <span className={styles.liveDot} aria-hidden="true" />
-              LIVE
-            </div>
-          ) : (
-            <span className={styles.timeRemaining}>{duration > 0 ? formatRemaining(remaining) : ''}</span>
-          )}
-          {isLive && duration > 0 && remaining > 30 && (
-            <button
-              className={styles.goLiveBtn}
-              onClick={(e) => { e.stopPropagation(); if (videoRef.current) videoRef.current.currentTime = videoRef.current.duration }}
-            >
-              Go Live
-            </button>
-          )}
-        </div>
-
-        {/* Buttons row */}
-        <div className={styles.controlRow}>
-          {/* Left */}
-          <div className={styles.leftControls}>
-            <button className={styles.ctrlBtnPrimary} onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'}>
-              {playing
-                ? <Pause size={22} fill="currentColor" />
-                : <Play  size={22} fill="currentColor" style={{ marginLeft: 2 }} />}
-            </button>
-            <button className={styles.ctrlBtn} onClick={() => skip(-10)} aria-label="Rewind 10s">
-              <SkipBack size={18} />
-            </button>
-            <button className={styles.ctrlBtn} onClick={() => skip(10)} aria-label="Forward 10s">
-              <SkipForward size={18} />
-            </button>
-
-            <div className={styles.volumeGroup}>
-              <button className={styles.ctrlBtn} onClick={toggleMute} aria-label={muted ? 'Unmute' : 'Mute'}>
-                {muted || volume === 0 ? <VolumeX size={18} /> : <Volume2 size={18} />}
-              </button>
-              <input
-                type="range" min="0" max="1" step="0.05"
-                value={muted ? 0 : volume}
-                onChange={handleVolume}
-                className={styles.volumeSlider}
-                aria-label="Volume"
-              />
-            </div>
-          </div>
-
-          {/* Right — CC, Settings, Fullscreen only; advanced options live in the settings panel */}
-          <div className={styles.rightControls}>
-            {fullscreen && episodes?.length > 1 && onSelectEpisode && (
-              <button
-                className={`${styles.ctrlBtn} ${showEpisodes ? styles.ctrlBtnActive : ''}`}
-                onClick={() => { setShowSettings(false); setShowEpisodes((o) => !o) }}
-                aria-label="Episodes"
-                aria-expanded={showEpisodes}
-                title="Episodes"
-              >
-                <ListVideo size={18} />
-              </button>
-            )}
-            <button
-              className={`${styles.ctrlBtn} ${subtitlesEnabled ? styles.ctrlBtnActive : ''} ${!hasSubs ? styles.ctrlBtnUnavailable : ''}`}
-              onClick={() => { if (!hasSubs) return; if (tracks.length > 1) { setShowSettings(true); setSettingsScreen('subtitles') } else toggleSubtitles() }}
-              aria-label={!hasSubs ? 'No subtitles available' : `Subtitles: ${activeSubLabel}`}
-              aria-pressed={hasSubs ? subtitlesEnabled : undefined}
-              title={!hasSubs ? 'No subtitles available' : 'Subtitles / CC'}
-              disabled={!hasSubs}
-            >
-              <Captions size={18} />
-            </button>
-            <button className={styles.ctrlBtn} onClick={() => { setShowSettings((s) => !s); setSettingsScreen('home') }} aria-label="Settings">
-              <Settings size={18} />
-            </button>
-            <button className={styles.ctrlBtn} onClick={toggleFullscreen} aria-label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}>
-              {fullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
-            </button>
-          </div>
-        </div>
-
-        </div>{/* end controlsBar */}
 
         {/* "Up next" episode countdown — bottom-right, appears after video ends */}
         {showCountdown && nextEp?.locked && (
@@ -2491,6 +2406,193 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
           </div>
         )}
       </div>{/* end videoArea */}
+
+      {/* ── Control deck — below the picture, never on it ── */}
+      <div
+        className={`${styles.deck} ${compact ? styles.deckCompact : ''} ${controlsVisible ? '' : styles.deckHidden}`}
+        onClick={(e) => e.stopPropagation()}
+        onMouseEnter={() => { clearTimeout(idleTimerRef.current); setShowControls(true) }}
+        onMouseLeave={() => { if (autoHide) resetIdleTimer() }}
+        onTouchStart={() => { if (autoHide) resetIdleTimer() }}
+        data-testid="player-deck"
+      >
+        <div className={styles.trackRow}>
+          {compact && (
+            <button className={styles.miniPlayBtn} onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'}>
+              {playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" style={{ marginLeft: 2 }} />}
+            </button>
+          )}
+          <span className={styles.timeElapsed}>{formatTime(currentTime)}</span>
+          {playbackRate !== 1 && (
+            <span className={styles.speedBadge}>{playbackRate}×</span>
+          )}
+
+          <div
+            ref={progressRef}
+            className={`${styles.progressTrack} ${isDragging ? styles.progressDragging : ''}`}
+            onMouseDown={handleDragStart}
+            onTouchStart={(e) => { e.stopPropagation(); handleDragStart(e) }}
+            onTouchEnd={(e) => e.stopPropagation()}
+            onMouseMove={handleProgressHover}
+            onMouseLeave={clearHoverPreview}
+            onClick={handleProgressClick}
+            role="slider"
+            tabIndex={0}
+            aria-label="Seek"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(progress)}
+            aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}${currentChapter ? `, ${currentChapter.title}` : ''}`}
+          >
+            {/* Running-stitch timeline: dashed bars, filled pink → amber as it plays */}
+            <div className={styles.trackBars} aria-hidden="true">
+              <div className={styles.progressBuffer} style={{ width: `${bufferPct}%` }} />
+              <div ref={fillRef} className={styles.progressFill} style={{ width: `${progress}%` }} />
+            </div>
+            {duration > 0 && chapterList.slice(1).map((ch, i) => (
+              <span
+                key={ch.startSecs}
+                className={`${styles.chapterTick} ${i + 1 <= chapterIdx ? styles.chapterTickPassed : ''}`}
+                style={{ left: `${(ch.startSecs / duration) * 100}%` }}
+                aria-hidden="true"
+              />
+            ))}
+            <div ref={thumbRef} className={`${styles.progressThumb} ${isDragging ? styles.progressThumbDragging : ''}`} style={{ left: `${progress}%` }} />
+
+            {hoverTime !== null && (
+              <div
+                className={styles.progressTooltip}
+                style={{ left: `clamp(80px, ${hoverPct}%, calc(100% - 80px))` }}
+              >
+                <canvas ref={thumbnailRef} className={styles.thumbnailCanvas} width={160} height={90} />
+                <span className={styles.tooltipTime}>{formatTime(hoverTime)}</span>
+                {chapterList.length > 0 && chapterIndexAt(chapterList, hoverTime) >= 0 && (
+                  <span className={styles.tooltipChapter}>{chapterList[chapterIndexAt(chapterList, hoverTime)].title}</span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {isLive ? (
+            <div className={styles.livePill}>
+              <span className={styles.liveDot} aria-hidden="true" />
+              LIVE
+            </div>
+          ) : (
+            <span className={styles.timeRemaining}>{duration > 0 ? `−${formatTime(remaining)}` : ''}</span>
+          )}
+          {isLive && duration > 0 && remaining > 30 && (
+            <button
+              className={styles.goLiveBtn}
+              onClick={(e) => { e.stopPropagation(); if (videoRef.current) videoRef.current.currentTime = videoRef.current.duration }}
+            >
+              Go Live
+            </button>
+          )}
+          {currentChapter && (
+            <span className={styles.trackChapter} aria-hidden="true">
+              Ch {chapterIdx + 1} · {currentChapter.title}
+            </span>
+          )}
+        </div>
+
+        {!compact && (
+          <div className={styles.controlRow}>
+            <div className={styles.transport}>
+              <button className={styles.ctrlBtn} onClick={() => skip(-10)} aria-label="Rewind 10s">
+                <Seek10Icon />
+              </button>
+              <button className={styles.ctrlBtnPrimary} onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'}>
+                {playing
+                  ? <Pause size={22} fill="currentColor" />
+                  : <Play  size={22} fill="currentColor" style={{ marginLeft: 2 }} />}
+              </button>
+              <button className={styles.ctrlBtn} onClick={() => skip(10)} aria-label="Forward 10s">
+                <Seek10Icon forward />
+              </button>
+              <div className={styles.volumeGroup}>
+                <button className={styles.ctrlBtn} onClick={toggleMute} aria-label={muted ? 'Unmute' : 'Mute'}>
+                  {muted || volume === 0 ? <VolumeX size={20} /> : <Volume2 size={20} />}
+                </button>
+                <input
+                  type="range" min="0" max="1" step="0.05"
+                  value={muted ? 0 : volume}
+                  onChange={handleVolume}
+                  className={styles.volumeSlider}
+                  aria-label="Volume"
+                />
+              </div>
+            </div>
+
+            {(currentChapter || (autoHide && title)) && (
+              <div className={styles.now}>
+                {currentChapter ? (
+                  <>
+                    <span className={styles.nowKicker}>Chapter {chapterIdx + 1} of {chapterList.length}</span>
+                    <span className={styles.nowTitle}>{currentChapter.title}</span>
+                  </>
+                ) : (
+                  <span className={`${styles.nowTitle} ${styles.nowTitleShow}`}>{title}</span>
+                )}
+              </div>
+            )}
+
+            <div className={styles.actions}>
+              {showEpisodesBtn && (
+                <DeckButton
+                  icon={<ListVideo size={20} />}
+                  label="Episodes"
+                  active={showEpisodes}
+                  aria-expanded={autoHide ? showEpisodes : undefined}
+                  onClick={() => {
+                    if (!autoHide) { onShowEpisodes?.(); return }
+                    setShowSettings(false); setShowEpisodes((o) => !o)
+                  }}
+                />
+              )}
+              <DeckButton
+                icon={<Captions size={20} />}
+                label={subsShortLabel}
+                ariaLabel={!hasSubs ? 'No subtitles available' : `Subtitles: ${activeSubLabel}`}
+                active={subtitlesEnabled}
+                className={!hasSubs ? styles.labelBtnUnavailable : ''}
+                aria-pressed={hasSubs ? subtitlesEnabled : undefined}
+                title={!hasSubs ? 'No subtitles available' : 'Subtitles / CC'}
+                disabled={!hasSubs}
+                onClick={() => { if (!hasSubs) return; if (tracks.length > 1) { setShowSettings(true); setSettingsScreen('subtitles') } else toggleSubtitles() }}
+              />
+              <DeckButton
+                icon={<Settings size={20} />}
+                label="Settings"
+                active={showSettings}
+                onClick={() => { setShowSettings((o) => !o); setSettingsScreen('home') }}
+              />
+              <DeckButton
+                icon={fullscreen ? <Minimize size={20} /> : <Maximize size={20} />}
+                label={fullscreen ? 'Exit' : 'Full screen'}
+                ariaLabel={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                onClick={toggleFullscreen}
+              />
+              {nextEp && onNextEp && (
+                <button
+                  type="button"
+                  className={styles.nextCard}
+                  onClick={() => onNextEp()}
+                  aria-label={`Next: episode ${nextEp.number}${nextEp.title ? `, ${nextEp.title}` : ''}${nextEp.locked ? ' (needs a subscription)' : ''}`}
+                >
+                  {nextEp.thumbUrl
+                    ? <img src={nextEp.thumbUrl} alt="" className={styles.nextThumb} loading="lazy" />
+                    : <span className={`${styles.nextThumb} ${styles.nextThumbEmpty}`} aria-hidden="true"><SkipForward size={16} /></span>}
+                  <span className={styles.nextText} aria-hidden="true">
+                    <span className={styles.nextKicker}>{nextEp.locked && <Lock size={11} />}Next</span>
+                    <span className={styles.nextTitle}>E{nextEp.number}{nextEp.title ? ` · ${nextEp.title}` : ''}</span>
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

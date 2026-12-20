@@ -10,6 +10,7 @@ import { episodeProgress, shareUrlFor } from '../components/watch/watchUtils'
 import parts from '../components/watch/WatchParts.module.css'
 import { fetchContentById, fetchStreamUrl, saveWatchProgress, recordView, fetchContent, rateContent, recordInteractionEvent, getShownVariant, sendStreamHeartbeat, endStreamSession, fetchWatchState, addToWatchlist, removeFromWatchlist } from '../services/api'
 import { useMediaQuery } from '../hooks/useMediaQuery'
+import { useScrolled } from '../hooks/useScrolled'
 import { buildSubtitleTracks } from '../utils/subtitles'
 import { useStore } from '../store/useStore'
 import { cloudinaryTransform } from '../services/cloudinary'
@@ -65,6 +66,10 @@ export default function Watch() {
   // Desktop shows episodes / related titles in a right rail beside the player
   const wideLayout = useMediaQuery('(min-width: 1100px)')
   const phone      = useMediaQuery('(max-width: 767px)')
+  // Phones: once the page is scrolled, the sticky player's deck shrinks to
+  // play/pause + timeline so the episode list gets the screen.
+  const pageScrolled = useScrolled(48)
+  const episodeListRef = useRef(null)
   // Tracks which content+episode sessions have already had their view recorded
   // this mount. Key: `${id}-${episodeIndex}`. Prevents double-counting on re-renders.
   const viewRecordedRef = useRef(new Set())
@@ -76,7 +81,8 @@ export default function Watch() {
   // phones the navbar slides away while playing (body.video-playing).
   const playerWrapRef      = useRef(null)
   const [playerPlaying,    setPlayerPlaying] = useState(false)
-  const immersive = theaterMode || phone
+  const landscapePhone = useMediaQuery('(orientation: landscape) and (max-height: 500px)')
+  const immersive = theaterMode || phone || landscapePhone
 
   // Reset on a new video load (hlsUrl changes) or season/episode switch
   useEffect(() => {
@@ -561,6 +567,8 @@ export default function Watch() {
   const showRail       = wideLayout && !theaterMode
   const backdropThumb  = content.backdropUrl || content.posterUrl || null
   const playingId      = progressId(id, curSeason?.number ?? null, activeEpisode?.number ?? null)
+  const chapters       = (activeEpisode ? activeEpisode.chapters : content.chapters) || null
+  const nextEpisode    = hasNextEp ? episodes[activeEp + 1] : null
   const nextLocked     = hasNextEp && isLocked(activeSeason, activeEp + 1)
 
   // The server accepts a rating after 5 minutes of watching; offer it from then.
@@ -613,6 +621,17 @@ export default function Watch() {
   const openRelated = (item) => {
     if (item.isPremium && !isSubscribed) { openItem(item); return }
     navigate(`/watch/${item._id || item.id}`)
+  }
+
+  // The deck's Episodes button on phones / tablets: bring the episode list into
+  // view below the (sticky) player.
+  const showEpisodeList = () => {
+    const el = episodeListRef.current
+    if (!el) return
+    const cover = phone
+      ? (playerWrapRef.current?.getBoundingClientRect().bottom ?? 0)
+      : (parseInt(getComputedStyle(document.documentElement).getPropertyValue('--nav-height'), 10) || 64)
+    window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - cover - 12, behavior: 'smooth' })
   }
 
   // Episodes for the fullscreen drawer inside the player
@@ -695,7 +714,12 @@ export default function Watch() {
                   maxQualityHeight={maxQualityHeight}
                   onPlayingChange={setPlayerPlaying}
                   onBack={() => navigate(-1)}
-                  nextEp={hasNextEp ? { number: episodes[activeEp + 1].number, title: episodes[activeEp + 1].title, locked: nextLocked } : null}
+                  nextEp={nextEpisode ? {
+                    number: nextEpisode.number,
+                    title: nextEpisode.title,
+                    locked: nextLocked,
+                    thumbUrl: watchState.episodeThumbs[`${curSeason.number}-${nextEpisode.number}`] || null,
+                  } : null}
                   onNextEp={hasNextEp ? () => selectEpisode(activeSeason, activeEp + 1) : null}
                   episodes={drawerEpisodes}
                   activeEpisodeIndex={activeEp}
@@ -705,6 +729,9 @@ export default function Watch() {
                   onVideoEnded={!hasNextEp ? () => setShowEndCard(true) : undefined}
                   isLive={false}
                   watermarkText={user?.email || user?.uid || null}
+                  chapters={chapters}
+                  compactControls={phone && pageScrolled}
+                  onShowEpisodes={hasSeasons && !showRail ? showEpisodeList : null}
                   fillContainer
                 />
                 {/* End card — shown when video finishes and there is no next episode */}
@@ -774,7 +801,11 @@ export default function Watch() {
               subtitleLabels={subtitleTracks.map((t) => t.label)}
             />
 
-            {hasSeasons && !showRail && <EpisodeList {...episodeListProps} variant="grid" />}
+            {hasSeasons && !showRail && (
+              <div ref={episodeListRef}>
+                <EpisodeList {...episodeListProps} variant="grid" />
+              </div>
+            )}
 
             {(hasSeasons || !showRail) && relatedSection}
           </div>

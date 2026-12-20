@@ -178,10 +178,11 @@
   min-width: 0;
 }
 
-/* ── Player ──────────────────────────────────────────────────────────────────*/
+/* ── Player ──────────────────────────────────────────────────────────────────
+   The player sizes itself: a 16:9 picture with the control deck below it.
+   On phones the whole thing (picture + deck) sticks under the navbar.       */
 .playerWrap {
   width: 100%;
-  aspect-ratio: 16 / 9;
   background: #000;
   position: sticky;
   top: var(--nav-height, 64px);
@@ -199,27 +200,38 @@
   min-width: 0;
 }
 
-/* Phone held sideways: the player takes the whole screen */
-@media (orientation: landscape) and (max-height: 500px) {
-  .playerWrap {
-    aspect-ratio: auto;
-    height: 100dvh;
-    position: relative;
-    top: 0;
-  }
-}
-
 @media (min-width: 768px) {
   .playerWrap {
     position: relative;
     top: 0;
-    max-height: calc(100dvh - var(--nav-height, 64px) - 96px);
+    /* Keep picture + deck inside the window; a wide picture letterboxes */
+    --player-stage-max: calc(100dvh - var(--nav-height, 64px) - 96px - 120px);
     box-shadow: none;
   }
   .layout {
     max-width: 1080px;
     margin: 0 auto;
     padding: 16px 24px 0;
+  }
+}
+
+/* Phone held sideways: the player takes the whole screen (under the navbar
+   while paused; the navbar slides away while playing). Comes after the
+   tablet rules so it wins on wide phones (most are >768px sideways). */
+@media (orientation: landscape) and (max-height: 500px) {
+  .layout {
+    max-width: none;
+    padding: 0;
+  }
+  .playerWrap {
+    aspect-ratio: auto;
+    height: calc(100dvh - var(--nav-height, 64px));
+    position: relative;
+    top: 0;
+    border-radius: 0;
+  }
+  :global(body.video-playing) .playerWrap {
+    height: 100dvh;
   }
 }
 
@@ -1250,6 +1262,7 @@
   aspect-ratio: auto;
   height: calc(100dvh - var(--nav-height, 64px));
   max-height: none;
+  --player-stage-max: none;   /* the picture grows to fill above the deck */
   border-radius: 0;
   position: relative;
   top: 0;

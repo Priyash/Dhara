@@ -243,3 +243,140 @@ describe('locked next episode', () => {
     vi.useRealTimers()
   })
 })
+
+describe('control deck below the picture', () => {
+  const fsElement = (el) => {
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => el })
+    act(() => { document.dispatchEvent(new Event('fullscreenchange')) })
+  }
+  afterEach(() => fsElement(null))
+
+  function startPlaying(container) {
+    const video = container.querySelector('video:not([style])')
+    Object.defineProperty(video, 'paused', { configurable: true, value: false })
+    fireEvent.play(video)
+    return video
+  }
+
+  it('keeps every control outside the video area', () => {
+    const { container, getByTestId, getByLabelText } = render(<VideoPlayer src={URL_A} storageKey="d1" />)
+    const deck = getByTestId('player-deck')
+    const video = container.querySelector('video:not([style])')
+    expect(deck.contains(video)).toBe(false)
+    expect(video.parentElement.contains(deck)).toBe(false)
+    for (const label of ['Rewind 10s', 'Forward 10s', 'Seek', 'Settings', 'Fullscreen']) {
+      expect(deck.contains(getByLabelText(label))).toBe(true)
+    }
+  })
+
+  it('stays on screen while playing on the page, and slides away when idle in full screen', () => {
+    vi.useFakeTimers()
+    const { container, getByTestId } = render(<VideoPlayer src={URL_A} storageKey="d2" />)
+    const deck = getByTestId('player-deck')
+    const video = startPlaying(container)
+    fireEvent.mouseMove(video.parentElement)
+    act(() => { vi.advanceTimersByTime(4000) })
+    expect(deck.className).not.toMatch(/deckHidden/)
+
+    fsElement(container.firstChild)
+    fireEvent.mouseMove(video.parentElement)
+    act(() => { vi.advanceTimersByTime(4000) })
+    expect(deck.className).toMatch(/deckHidden/)
+
+    fireEvent.mouseMove(video.parentElement)   // any movement brings it back
+    expect(deck.className).not.toMatch(/deckHidden/)
+    vi.useRealTimers()
+  })
+
+  it('shrinks to play/pause and the timeline when compact', () => {
+    const { queryByLabelText, getByLabelText, getByTestId } = render(<VideoPlayer src={URL_A} storageKey="d3" compactControls />)
+    expect(queryByLabelText('Rewind 10s')).toBeNull()
+    expect(queryByLabelText('Settings')).toBeNull()
+    expect(getByTestId('player-deck').contains(getByLabelText('Seek'))).toBe(true)
+    expect(getByTestId('player-deck').querySelector('button[aria-label="Play"]')).toBeTruthy()
+  })
+
+  it('Episodes on the page hands off to the page; in full screen it opens the drawer', () => {
+    const onShowEpisodes = vi.fn()
+    const eps = [{ number: 1, title: 'Pilot' }, { number: 2, title: 'Second' }]
+    const { container, getByLabelText, queryByLabelText } = render(
+      <VideoPlayer src={URL_A} storageKey="d4" episodes={eps} onSelectEpisode={vi.fn()} onShowEpisodes={onShowEpisodes} />,
+    )
+    fireEvent.click(getByLabelText('Episodes'))
+    expect(onShowEpisodes).toHaveBeenCalledTimes(1)
+    expect(queryByLabelText('Episode 2: Second')).toBeNull()
+
+    fsElement(container.firstChild)
+    fireEvent.click(getByLabelText('Episodes'))
+    expect(getByLabelText('Episode 2: Second')).toBeTruthy()
+    expect(onShowEpisodes).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the next episode as a card that plays it', () => {
+    const onNextEp = vi.fn()
+    const { getByLabelText } = render(
+      <VideoPlayer src={URL_A} storageKey="d5" nextEp={{ number: 3, title: 'Para Politics', thumbUrl: 'https://cdn.test/t.jpg' }} onNextEp={onNextEp} />,
+    )
+    fireEvent.click(getByLabelText('Next: episode 3, Para Politics'))
+    expect(onNextEp).toHaveBeenCalledTimes(1)
+  })
+
+  it('marks a locked next episode in its label', () => {
+    const { getByLabelText } = render(
+      <VideoPlayer src={URL_A} storageKey="d6" nextEp={{ number: 3, title: 'Para Politics', locked: true }} onNextEp={vi.fn()} />,
+    )
+    expect(getByLabelText('Next: episode 3, Para Politics (needs a subscription)')).toBeTruthy()
+  })
+})
+
+describe('chapters', () => {
+  const chapters = [
+    { title: 'Monsoon', startSecs: 0 },
+    { title: 'The ledger', startSecs: 300 },
+    { title: 'Confession', startSecs: 1600 },
+  ]
+
+  function load(container, duration, time) {
+    const video = container.querySelector('video:not([style])')
+    Object.defineProperty(video, 'duration', { configurable: true, value: duration })
+    fireEvent.loadedMetadata(video)
+    video.currentTime = time
+    fireEvent.timeUpdate(video)
+    return video
+  }
+
+  it('draws a marker at each chapter start and names the chapter playing', () => {
+    const { container, getByLabelText, getByText } = render(<VideoPlayer src={URL_A} storageKey="c1" chapters={chapters} />)
+    load(container, 2700, 1104)
+    const seek = getByLabelText('Seek')
+    expect(seek.querySelectorAll('[class*="chapterTick"]')).toHaveLength(2)   // no marker at 0:00
+    expect(getByText('Chapter 2 of 3')).toBeTruthy()
+    expect(seek.getAttribute('aria-valuetext')).toBe('18:24 of 45:00, The ledger')
+  })
+
+  it('shows nothing chapter-related without at least two chapters', () => {
+    const { container, getByLabelText, queryByText } = render(
+      <VideoPlayer src={URL_A} storageKey="c2" chapters={[{ title: 'Only one', startSecs: 0 }]} />,
+    )
+    load(container, 2700, 100)
+    expect(getByLabelText('Seek').querySelectorAll('[class*="chapterTick"]')).toHaveLength(0)
+    expect(queryByText(/Chapter \d of/)).toBeNull()
+  })
+})
+
+describe('phone held sideways', () => {
+  it('hides the deck after a few seconds of playback without any touch', () => {
+    vi.useFakeTimers()
+    const orig = window.matchMedia
+    window.matchMedia = (q) => ({ matches: q.includes('max-height: 500px'), addEventListener() {}, removeEventListener() {} })
+    const { container, getByTestId } = render(<VideoPlayer src={URL_A} storageKey="l1" />)
+    const video = container.querySelector('video:not([style])')
+    Object.defineProperty(video, 'paused', { configurable: true, value: false })
+    fireEvent.play(video)
+    expect(getByTestId('player-deck').className).not.toMatch(/deckHidden/)
+    act(() => { vi.advanceTimersByTime(3500) })
+    expect(getByTestId('player-deck').className).toMatch(/deckHidden/)
+    window.matchMedia = orig
+    vi.useRealTimers()
+  })
+})

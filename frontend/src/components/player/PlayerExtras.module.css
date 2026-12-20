@@ -58,7 +58,7 @@
 .upNext {
   position: absolute;
   right: 16px;
-  bottom: 88px;
+  bottom: 16px;
   z-index: 12;
   display: inline-flex;
   align-items: stretch;
@@ -120,6 +120,6 @@
 }
 
 @media (max-width: 600px) {
-  .upNext { right: 10px; bottom: 72px; }
+  .upNext { right: 10px; bottom: 10px; }
   .upNextTitle { max-width: 150px; }
 }
