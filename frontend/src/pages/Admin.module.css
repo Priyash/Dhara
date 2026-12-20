@@ -2623,7 +2623,7 @@
 
 .episodeRow {
   display: grid;
-  grid-template-columns: 20px 28px 1fr 80px 1fr 1fr 32px;
+  grid-template-columns: 20px 28px 1fr 80px 1fr 1fr 32px 32px;
   align-items: center;
   gap: 8px;
   cursor: default;
@@ -4221,3 +4221,42 @@
   .jobMain, .jobSide, .jobNote { grid-column: 1; }
   .jobSide { grid-row: auto; flex-wrap: wrap; justify-content: flex-start; }
 }
+
+/* ── Episode chapters editor ─────────────────────────────────────────────── */
+.episodeBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.epChaptersBtn {
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid var(--color-border, rgba(255,255,255,0.12));
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.epChaptersBtn:hover { background: rgba(255,255,255,0.06); color: #fff; }
+.epChaptersBtnSet { color: #f59e0b; border-color: rgba(245,158,11,0.45); }
+
+.epChaptersEditor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 40px 6px 56px;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.chapterHint,
+.chapterHintBad {
+  font-size: 11px;
+  color: var(--color-text-dim, rgba(255,255,255,0.6));
+}
+.chapterHintBad { color: #fca5a5; }

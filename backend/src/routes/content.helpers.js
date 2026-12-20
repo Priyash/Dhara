@@ -62,3 +62,36 @@ export function progressForContent(watchProgress, contentId) {
       updatedAt:     p.updatedAt ? new Date(p.updatedAt).toISOString() : null,
     }))
 }
+
+export const MAX_CHAPTERS = 60
+export const MAX_CHAPTER_TITLE = 80
+
+/**
+ * Cleans a list of chapter markers ({ title, startSecs }) coming from the admin
+ * editor: drops entries without a title or with a bad start time, trims titles,
+ * keeps one chapter per start time, sorts by start and caps the count. The
+ * player draws a marker on the timeline at each start.
+ */
+export function normalizeChapters(input) {
+  if (!Array.isArray(input)) return []
+  const byStart = new Map()
+  for (const ch of input) {
+    const title = String(ch?.title ?? '').trim().slice(0, MAX_CHAPTER_TITLE)
+    const start = Number(ch?.startSecs)
+    if (!title || !Number.isFinite(start) || start < 0 || start > 24 * 3600) continue
+    const startSecs = Math.round(start * 10) / 10
+    if (!byStart.has(startSecs)) byStart.set(startSecs, { title, startSecs })
+  }
+  return [...byStart.values()].sort((a, b) => a.startSecs - b.startSecs).slice(0, MAX_CHAPTERS)
+}
+
+/** Applies normalizeChapters to every episode of a seasons array, in place-safe copies. */
+export function normalizeSeasonChapters(seasons) {
+  if (!Array.isArray(seasons)) return seasons
+  return seasons.map((s) => ({
+    ...s,
+    episodes: Array.isArray(s?.episodes)
+      ? s.episodes.map((ep) => ('chapters' in (ep || {}) ? { ...ep, chapters: normalizeChapters(ep.chapters) } : ep))
+      : s?.episodes,
+  }))
+}

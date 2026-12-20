@@ -8,7 +8,7 @@ import {
   GripVertical, Layers, Plus, UploadIcon, IndianRupee,
   Calculator, Wallet, Clock, ChevronDown, ChevronLeft, ChevronRight, TrendingUp, Users, BarChart2,
   Activity, Server, AlertCircle, Database, Heart, MessageCircle, Play,
-  Archive, Search, Info, RotateCcw, SlidersHorizontal, Globe, Banknote,
+  Archive, Search, Info, RotateCcw, SlidersHorizontal, Globe, Banknote, ListOrdered,
 } from 'lucide-react'
 import { uploadToCloudinary, cloudinaryTransform } from '../services/cloudinary'
 import { useStore } from '../store/useStore'
@@ -35,6 +35,7 @@ import {
 import ThumbnailVariantModal from '../components/ThumbnailVariantModal'
 import styles from './Admin.module.css'
 import { isValidDuration } from '../utils/duration'
+import { parseChapterText, formatChapterText } from '../utils/chapters'
 
 // ── Monitor dashboard — SVG chart components ─────────────────────────────────
 
@@ -527,7 +528,20 @@ const EMPTY_EDIT_FORM = {
   isPremium: false, isFeatured: false, badge: '',
   posterUrl: '', backdropUrl: '', palette: '', reviewCount: '',
   contentLanguage: 'Bengali', certification: '', contentWarnings: '',
-  moodTags: '', bunnyVideoId: '', subtitleUrl: '', episodes: [], seasonMeta: [],
+  moodTags: '', bunnyVideoId: '', subtitleUrl: '', chaptersText: '', episodes: [], seasonMeta: [],
+}
+
+// Under a chapter textarea: how many chapters were read, or which lines weren't.
+function ChapterHint({ text }) {
+  if (!text?.trim()) return null
+  const { chapters, badLines } = parseChapterText(text)
+  return (
+    <span className={badLines.length ? styles.chapterHintBad : styles.chapterHint} role={badLines.length ? 'alert' : undefined}>
+      {badLines.length
+        ? `Line ${badLines.join(', ')} needs a time and a title, like "5:24 The ledger".`
+        : `${chapters.length} chapter${chapters.length === 1 ? '' : 's'}${chapters.length === 1 ? ' — add at least two to show them on the timeline' : ''}`}
+    </span>
+  )
 }
 
 // seasons (nested) <-> episodes (flat, with seasonNumber) — the edit modal's
@@ -544,6 +558,7 @@ function flattenSeasons(seasons = []) {
       bunnyVideoId: ep.bunnyVideoId || '',
       subtitleUrl:  ep.subtitleUrl || '',
       subtitles:    Array.isArray(ep.subtitles) ? ep.subtitles : [],
+      chaptersText: formatChapterText(ep.chapters),
       viewCount:    ep.viewCount || 0,
     }))
   )
@@ -569,6 +584,7 @@ function regroupEpisodes(episodes, seasonMeta = []) {
         bunnyVideoId: ep.bunnyVideoId?.trim() || '',
         subtitleUrl:  ep.subtitleUrl?.trim() || '',
         subtitles:    Array.isArray(ep.subtitles) ? ep.subtitles : [],   // extra languages, kept as-is
+        chapters:     parseChapterText(ep.chaptersText).chapters,
         viewCount:    ep.viewCount || 0,
       })),
     }))
@@ -724,6 +740,7 @@ export default function Admin() {
   const [bulkBusy, setBulkBusy]             = useState(false)
   // Drag-to-reorder state for episode rows in the edit modal
   const [dragEpIdx, setDragEpIdx]           = useState(null)
+  const [chaptersOpenIdx, setChaptersOpenIdx] = useState(null)   // episode row whose chapter editor is open
   const [mapCollectionId, setMapCollectionId] = useState('')
   const [mapVideoId, setMapVideoId]           = useState('')
   const [mapContentId, setMapContentId]       = useState('')
@@ -1398,6 +1415,7 @@ export default function Admin() {
         contentWarnings: full.contentWarnings  || '',
         moodTags:        (full.moodTags        || []).join(', '),
         subtitleUrl:     full.subtitleUrl       || '',
+        chaptersText:    formatChapterText(full.chapters),
         episodes:        flattenSeasons(full.seasons),
         seasonMeta:      (full.seasons || []).map((s) => ({ number: s.number, title: s.title || '' })),
       })
@@ -1422,7 +1440,17 @@ export default function Admin() {
 
   const handleEditSave = async (e) => {
     e.preventDefault()
-    setEditNotice(''); setEditError(''); setEditBusy(true)
+    setEditNotice(''); setEditError('')
+    const episodic = editForm.type === 'Series' || editForm.type === 'Serial Drama'
+    const chapterProblem = episodic
+      ? editForm.episodes.map((ep) => ({ ep, bad: parseChapterText(ep.chaptersText).badLines })).find((x) => x.bad.length)
+      : (() => { const bad = parseChapterText(editForm.chaptersText).badLines; return bad.length ? { ep: null, bad } : null })()
+    if (chapterProblem) {
+      const where = chapterProblem.ep ? ` for episode ${chapterProblem.ep.number}` : ''
+      setEditError(`Chapters${where}: line ${chapterProblem.bad.join(', ')} needs a time and a title, like "5:24 The ledger".`)
+      return
+    }
+    setEditBusy(true)
     try {
       const payload = {
         title:           editForm.title.trim(),
@@ -1447,6 +1475,7 @@ export default function Admin() {
         contentWarnings: editForm.contentWarnings.trim(),
         moodTags:        editForm.moodTags.split(',').map((s) => s.trim()).filter(Boolean),
         subtitleUrl:     editForm.subtitleUrl.trim(),
+        chapters:        episodic ? [] : parseChapterText(editForm.chaptersText).chapters,
         seasons:         (editForm.type === 'Series' || editForm.type === 'Serial Drama')
           ? regroupEpisodes(editForm.episodes, editForm.seasonMeta)
           : [],
@@ -4626,6 +4655,20 @@ export default function Admin() {
                     </label>
                   )}
 
+                  {editForm.type !== 'Series' && editForm.type !== 'Serial Drama' && (
+                    <label className={`${styles.label} ${styles.spanFull}`}>
+                      <span>Chapters <span className={styles.labelHint}>(optional — one per line, shown on the player's timeline)</span></span>
+                      <textarea
+                        className={`${styles.input} ${styles.textarea}`}
+                        value={editForm.chaptersText}
+                        onChange={ef('chaptersText')}
+                        rows={4}
+                        placeholder={'0:00 Opening\n12:40 The wedding\n1:02:15 Finale'}
+                      />
+                      <ChapterHint text={editForm.chaptersText} />
+                    </label>
+                  )}
+
                   <label className={`${styles.label} ${styles.spanFull}`}>
                     Synopsis / Description
                     <textarea className={`${styles.input} ${styles.textarea}`} value={editForm.desc} onChange={ef('desc')} rows={4} placeholder="গল্পের সারসংক্ষেপ লিখুন…" />
@@ -4660,7 +4703,7 @@ export default function Admin() {
                               : 1
                             setEditForm((prev) => ({
                               ...prev,
-                              episodes: [...prev.episodes, { seasonNumber, number: next, title: '', desc: '', duration: '', bunnyVideoId: '', subtitleUrl: '', viewCount: 0 }],
+                              episodes: [...prev.episodes, { seasonNumber, number: next, title: '', desc: '', duration: '', bunnyVideoId: '', subtitleUrl: '', chaptersText: '', viewCount: 0 }],
                             }))
                           }}
                         >
@@ -4673,8 +4716,8 @@ export default function Admin() {
                       )}
 
                       {editForm.episodes.map((ep, idx) => (
+                        <div key={idx} className={styles.episodeBlock}>
                         <div
-                          key={idx}
                           className={`${styles.episodeRow} ${dragEpIdx === idx ? styles.episodeRowDragging : ''}`}
                           draggable
                           onDragStart={() => setDragEpIdx(idx)}
@@ -4731,6 +4774,16 @@ export default function Admin() {
                           />
                           <button
                             type="button"
+                            className={`${styles.epChaptersBtn} ${ep.chaptersText?.trim() ? styles.epChaptersBtnSet : ''}`}
+                            onClick={() => setChaptersOpenIdx((o) => (o === idx ? null : idx))}
+                            aria-label={`Chapters for episode ${ep.number}`}
+                            aria-expanded={chaptersOpenIdx === idx}
+                            title="Chapters"
+                          >
+                            <ListOrdered size={13} />
+                          </button>
+                          <button
+                            type="button"
                             className={styles.epDeleteBtn}
                             onClick={() => setEditForm((prev) => ({
                               ...prev,
@@ -4740,6 +4793,23 @@ export default function Admin() {
                           >
                             <Trash2 size={13} />
                           </button>
+                        </div>
+                        {chaptersOpenIdx === idx && (
+                          <label className={styles.epChaptersEditor}>
+                            <span>Chapters for episode {ep.number} <span className={styles.labelHint}>(one per line — time, then title)</span></span>
+                            <textarea
+                              className={`${styles.input} ${styles.textarea}`}
+                              value={ep.chaptersText || ''}
+                              onChange={(e) => setEditForm((prev) => ({
+                                ...prev,
+                                episodes: prev.episodes.map((x, i) => i === idx ? { ...x, chaptersText: e.target.value } : x),
+                              }))}
+                              rows={4}
+                              placeholder={'0:00 Monsoon\n5:24 The ledger\n27:27 Confession'}
+                            />
+                            <ChapterHint text={ep.chaptersText} />
+                          </label>
+                        )}
                         </div>
                       ))}
                     </div>

@@ -73,7 +73,7 @@ import { searchArchive, bunnyFetchFromUrl } from '../services/archiveImport.js'
 import { ArchiveCandidate } from '../models/ArchiveCandidate.js'
 import { ArchiveImportTask } from '../models/ArchiveImportTask.js'
 import { triggerImportDrain } from '../config/archiveImportWorker.js'
-import { isSubtitleLang, upsertSubtitleTrack } from './content.helpers.js'
+import { isSubtitleLang, upsertSubtitleTrack, normalizeChapters, normalizeSeasonChapters } from './content.helpers.js'
 
 const router = Router()
 
@@ -545,7 +545,7 @@ router.post('/content', async (req, res, next) => {
       releaseYear, rating = 0, desc = '', posterUrl = '', backdropUrl = '',
       contentLanguage = 'Bengali', certification = null,
       contentWarnings = '', moodTags = [], badge = null, subtitleUrl = '',
-      isPremium = false, isFeatured = false, seasons = [],
+      isPremium = false, isFeatured = false, seasons = [], chapters = [],
     } = req.body
 
     if (!title?.trim()) return res.status(400).json({ error: 'Title is required' })
@@ -566,6 +566,7 @@ router.post('/content', async (req, res, next) => {
       posterUrl:       posterUrl?.trim() || '',
       backdropUrl:     backdropUrl?.trim() || '',
       subtitleUrl:     subtitleUrl?.trim() || '',
+      chapters:        normalizeChapters(chapters),
       contentLanguage: contentLanguage || 'Bengali',
       certification:   certification || null,
       contentWarnings: contentWarnings?.trim() || '',
@@ -591,6 +592,7 @@ router.post('/content', async (req, res, next) => {
                       duration:     String(ep.duration || '').trim(),
                       bunnyVideoId: '',
                       subtitleUrl:  String(ep.subtitleUrl || '').trim(),
+                      chapters:     normalizeChapters(ep.chapters),
                     }))
                 : [],
             }))
@@ -618,7 +620,7 @@ const ALLOWED_METADATA_FIELDS = [
   'releaseYear', 'rating', 'isPremium', 'isFeatured', 'badge',
   'posterUrl', 'backdropUrl', 'palette', 'subtitleUrl',
   'contentLanguage', 'certification', 'contentWarnings', 'moodTags', 'reviewCount',
-  'seasons',
+  'seasons', 'chapters',
 ]
 
 router.patch('/content/:id', async (req, res, next) => {
@@ -631,6 +633,8 @@ router.patch('/content/:id', async (req, res, next) => {
     if (Object.keys(updates).length === 0) {
       return res.status(400).json({ error: 'No valid fields to update' })
     }
+    if ('chapters' in updates) updates.chapters = normalizeChapters(updates.chapters)
+    if ('seasons' in updates)  updates.seasons  = normalizeSeasonChapters(updates.seasons)
 
     const item = await Content.findByIdAndUpdate(
       req.params.id,
