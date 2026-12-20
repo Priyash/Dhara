@@ -380,3 +380,60 @@ describe('phone held sideways', () => {
     vi.useRealTimers()
   })
 })
+
+describe('pause screen', () => {
+  const info = { title: 'Kolkata Nights', subtitle: 'Season 1 · Episode 2 · Ink and Rain', meta: ['U/A', '45m'], metaBadge: true, synopsis: 'An old ledger turns up.' }
+  const eps = [{ number: 1, title: 'The Return' }, { number: 2, title: 'Ink and Rain' }, { number: 3, title: 'Para Politics' }]
+
+  function playThenPause(container, at = 1104) {
+    const video = container.querySelector('video:not([style])')
+    Object.defineProperty(video, 'duration', { configurable: true, value: 2700 })
+    fireEvent.loadedMetadata(video)
+    Object.defineProperty(video, 'paused', { configurable: true, value: false })
+    fireEvent.play(video)
+    video.currentTime = at
+    fireEvent.timeUpdate(video)
+    Object.defineProperty(video, 'paused', { configurable: true, value: true })
+    fireEvent.pause(video)
+    return video
+  }
+
+  it('appears after a short pause with Resume, Start over and the next episodes', () => {
+    vi.useFakeTimers()
+    const onSelectEpisode = vi.fn()
+    const { container, queryByText, getByText, getByLabelText } = render(
+      <VideoPlayer src={URL_A} storageKey="p1" pauseInfo={info} episodes={eps} activeEpisodeIndex={1} onSelectEpisode={onSelectEpisode} />,
+    )
+    playThenPause(container)
+    expect(queryByText('Resume from 18:24')).toBeNull()        // a quick pause keeps the picture clear
+    act(() => { vi.advanceTimersByTime(2000) })
+    expect(getByText('Kolkata Nights')).toBeTruthy()
+    expect(getByText('Season 1 · Episode 2 · Ink and Rain')).toBeTruthy()
+    expect(getByText('27 min left')).toBeTruthy()   // 26.6 minutes, rounded
+    fireEvent.click(getByLabelText('Play episode 3: Para Politics'))
+    expect(onSelectEpisode).toHaveBeenCalledWith(2)
+    vi.useRealTimers()
+  })
+
+  it('Resume plays and Start over plays from the beginning', () => {
+    vi.useFakeTimers()
+    const { container, getByText, queryByText } = render(<VideoPlayer src={URL_A} storageKey="p2" pauseInfo={info} />)
+    const video = playThenPause(container)
+    act(() => { vi.advanceTimersByTime(2000) })
+    window.HTMLMediaElement.prototype.play.mockClear()
+    fireEvent.click(getByText('Start over'))
+    expect(video.currentTime).toBe(0)
+    expect(window.HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1)
+    fireEvent.play(video)
+    expect(queryByText('Start over')).toBeNull()               // gone once it plays
+    vi.useRealTimers()
+  })
+
+  it('never shows before the first play', () => {
+    vi.useFakeTimers()
+    const { queryByText } = render(<VideoPlayer src={URL_A} storageKey="p3" pauseInfo={info} />)
+    act(() => { vi.advanceTimersByTime(5000) })
+    expect(queryByText('Kolkata Nights')).toBeNull()
+    vi.useRealTimers()
+  })
+})

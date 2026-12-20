@@ -32,6 +32,7 @@
 
 /* ── Video area ──────────────────────────────────────────────────────────────*/
 .videoArea {
+  container: stage / size;   /* the pause screen sizes itself to the picture */
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 9;
@@ -755,7 +756,7 @@
   position: absolute;
   top: 14px;
   left: 14px;
-  z-index: 7;
+  z-index: 9;   /* above the pause screen */
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1996,4 +1997,288 @@
 
 @media (max-width: 600px) {
   .resumeChip { left: 10px; bottom: 10px; }
+}
+
+/* ── Pause screen ────────────────────────────────────────────────────────────
+   After a pause of a couple of seconds: the frame dims from the left and a
+   title card fades in — what you're watching, Resume / Start over, and the
+   next few episodes. Scales with the picture (container queries on .videoArea):
+   the full card on big pictures, title + Resume on a phone's small one.     */
+.pauseScreen {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  padding: clamp(16px, 5.5cqw, 72px);
+  padding-top: clamp(64px, 9cqh, 96px);
+  background:
+    linear-gradient(to top, rgba(0,0,0,0.78) 0%, rgba(0,0,0,0) 42%),
+    linear-gradient(90deg, rgba(6,6,9,0.94) 0%, rgba(6,6,9,0.8) 38%, rgba(6,6,9,0.2) 72%, rgba(6,6,9,0.35) 100%);
+  animation: pauseIn 0.4s ease both;
+  cursor: pointer;
+  font-family: var(--font-body, 'DM Sans', sans-serif);
+}
+
+@keyframes pauseIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+.pauseCard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: min(560px, 54cqw);
+  cursor: default;
+  animation: pauseCardIn 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes pauseCardIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.pauseKicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #fbbf24;
+}
+
+.pauseTitle {
+  margin: 0;
+  font-family: var(--font-display, 'Playfair Display', serif);
+  font-weight: 900;
+  font-size: clamp(26px, 5.4cqw, 66px);
+  line-height: 1.03;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+
+.pauseSub {
+  margin: 0;
+  font-size: clamp(14px, 1.6cqw, 19px);
+  font-weight: 600;
+  color: #fff;
+}
+
+.pauseMeta {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 14px;
+  color: rgba(255,255,255,0.8);
+}
+
+.pauseBadge {
+  border: 1px solid rgba(255,255,255,0.55);
+  border-radius: 4px;
+  padding: 0 6px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.pauseSynopsis {
+  margin: 0;
+  max-width: 540px;
+  font-size: clamp(14px, 1.4cqw, 17px);
+  line-height: 1.6;
+  color: rgba(255,255,255,0.88);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.pauseActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.pauseResumeBtn,
+.pauseRestartBtn {
+  height: 50px;
+  padding: 0 22px;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  color: #fff;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  transition: background 0.15s, transform 0.1s;
+}
+
+.pauseResumeBtn {
+  border: 0;
+  background: #db2777;
+  box-shadow: 0 8px 24px rgba(219,39,119,0.4);
+}
+
+.pauseResumeBtn:hover { background: #be185d; }
+
+.pauseRestartBtn {
+  border: 1px solid rgba(255,255,255,0.3);
+  background: rgba(255,255,255,0.06);
+  font-weight: 600;
+}
+
+.pauseRestartBtn:hover { background: rgba(255,255,255,0.14); }
+
+.pauseResumeBtn:active,
+.pauseRestartBtn:active { transform: scale(0.97); }
+
+.pauseResumeBtn:focus-visible,
+.pauseRestartBtn:focus-visible,
+.pauseEp:focus-visible {
+  outline: 2px solid rgba(244,114,182,0.85);
+  outline-offset: 3px;
+}
+
+.pauseProgress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  color: rgba(255,255,255,0.75);
+}
+
+.pauseProgressBar {
+  position: relative;
+  width: 180px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.2);
+  overflow: hidden;
+}
+
+.pauseProgressBar > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(90deg, #db2777, #f59e0b);
+}
+
+/* Up next row along the bottom */
+.pauseNext {
+  cursor: default;
+  animation: pauseCardIn 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.08s both;
+}
+
+.pauseNextHead {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.pauseNextRow {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  max-width: 1100px;
+}
+
+.pauseEp {
+  padding: 0;
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 12px;
+  background: rgba(12,12,16,0.72);
+  overflow: hidden;
+  text-align: left;
+  color: #fff;
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.15s, transform 0.15s;
+}
+
+.pauseEp:hover {
+  border-color: rgba(244,114,182,0.7);
+  transform: translateY(-2px);
+}
+
+.pauseEpFirst {
+  border: 2px solid #f472b6;
+}
+
+.pauseEpThumb {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  background: linear-gradient(135deg, #2a1830, #3b1d2c);
+}
+
+.pauseEpThumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.pauseEpTag {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #db2777;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.pauseEpTitle {
+  display: block;
+  padding: 9px 12px 10px;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pauseEpDur {
+  font-weight: 400;
+  color: rgba(255,255,255,0.65);
+}
+
+/* Shorter pictures: drop the episode row (the page lists episodes anyway),
+   then the details. The top padding always clears the back button. */
+@container stage (max-height: 640px) {
+  .pauseNext { display: none; }
+  .pauseScreen { justify-content: center; }
+}
+
+@container stage (max-height: 380px) {
+  .pauseSynopsis,
+  .pauseMeta { display: none; }
+  .pauseCard { gap: 8px; }
+}
+
+@container stage (max-height: 280px), (max-width: 520px) {
+  .pauseProgress { display: none; }
+  .pauseCard { max-width: 100%; }
+  .pauseScreen { background: rgba(6,6,9,0.72); justify-content: flex-start; padding-bottom: 12px; }
+  .pauseTitle { font-size: clamp(22px, 14cqh, 40px); }
+  .pauseKicker { font-size: 11px; }
+  .pauseResumeBtn,
+  .pauseRestartBtn { height: 42px; padding: 0 16px; font-size: 14px; }
+}
+
+@container stage (max-height: 240px) {
+  .pauseSub,
+  .pauseKicker { display: none; }
 }

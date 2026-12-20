@@ -568,6 +568,17 @@ export default function Watch() {
   const backdropThumb  = content.backdropUrl || content.posterUrl || null
   const playingId      = progressId(id, curSeason?.number ?? null, activeEpisode?.number ?? null)
   const chapters       = (activeEpisode ? activeEpisode.chapters : content.chapters) || null
+  const certLabel      = { U: 'U', UA: 'U/A', A: 'A' }[content.certification] || null
+  // What the player's pause screen shows
+  const pauseInfo = {
+    title:     cleanTitle,
+    subtitle:  activeEpisode
+      ? `Season ${curSeason.number} · Episode ${activeEpisode.number}${activeEpisode.title ? ` · ${activeEpisode.title}` : ''}`
+      : null,
+    meta:      [certLabel, runtime, content.genre?.[0], audioLanguage].filter(Boolean),
+    metaBadge: Boolean(certLabel),
+    synopsis:  activeEpisode?.desc || content.desc || '',
+  }
   const nextEpisode    = hasNextEp ? episodes[activeEp + 1] : null
   const nextLocked     = hasNextEp && isLocked(activeSeason, activeEp + 1)
 
@@ -730,6 +741,7 @@ export default function Watch() {
                   isLive={false}
                   watermarkText={user?.email || user?.uid || null}
                   chapters={chapters}
+                  pauseInfo={pauseInfo}
                   compactControls={phone && pageScrolled}
                   onShowEpisodes={hasSeasons && !showRail ? showEpisodeList : null}
                   fillContainer

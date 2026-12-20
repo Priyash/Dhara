@@ -15,6 +15,9 @@ import { usableChapters, chapterIndexAt } from '../utils/chapters'
 
 // Phone held sideways: the player fills the screen, like full screen.
 const LANDSCAPE_PHONE = '(orientation: landscape) and (max-height: 500px)'
+// A pause shorter than this (checking a line, answering the door) keeps the
+// picture clear; after it, the pause screen fades in.
+const PAUSE_SCREEN_DELAY_MS = 1800
 
 /** Circular arrow with "10" inside — rewind / forward 10 seconds. */
 function Seek10Icon({ forward = false, size = 22 }) {
@@ -148,7 +151,7 @@ const WATERMARK_POSITIONS = [
  * @param {string} [subtitleUrl]  Legacy single track; used when subtitleTracks is not given
  * @param {object[]} [episodes]   Episodes for the fullscreen drawer ({ number, title, duration, thumbUrl, progress })
  */
-export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storageKey, maxQualityHeight = null, onPlayingChange, onBack, nextEp, onNextEp, introStart, introEnd, subtitleUrl, subtitleTracks, episodes = null, activeEpisodeIndex = 0, onSelectEpisode = null, isLive, theaterMode, onTheaterToggle, onVideoEnded, watermarkText, fillContainer = false, chapters = null, compactControls = false, onShowEpisodes = null }) {
+export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storageKey, maxQualityHeight = null, onPlayingChange, onBack, nextEp, onNextEp, introStart, introEnd, subtitleUrl, subtitleTracks, episodes = null, activeEpisodeIndex = 0, onSelectEpisode = null, isLive, theaterMode, onTheaterToggle, onVideoEnded, watermarkText, fillContainer = false, chapters = null, compactControls = false, onShowEpisodes = null, pauseInfo = null }) {
   const videoRef    = useRef(null)
   const containerRef= useRef(null)
   const progressRef = useRef(null)
@@ -288,6 +291,10 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
 
   // ── "Resumed at 12:30 · Start over" chip (non-blocking) ───────────────────
   const [resumedAt, setResumedAt] = useState(null)
+  // Pause screen: only after the video has played, once a pause has lasted a moment
+  const [hasPlayed,       setHasPlayed]       = useState(false)
+  const [hasEnded,        setHasEnded]        = useState(false)
+  const [pauseScreenDue,  setPauseScreenDue]  = useState(false)
   useEffect(() => {
     if (resumedAt == null) return undefined
     const t = setTimeout(() => setResumedAt(null), 10_000)
@@ -1189,6 +1196,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
 
   const handleEnded = () => {
     setPlaying(false)
+    setHasEnded(true)
     onPlayingChange?.(false)
     clearBuffering()
     if (STORAGE_KEY) {
@@ -1233,6 +1241,14 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
   useEffect(() => {
     if (autoHideMode && playing) resetIdleTimer()
   }, [autoHideMode, playing, resetIdleTimer])
+
+  useEffect(() => {
+    setPauseScreenDue(false)
+    if (playing || !hasPlayed) return undefined
+    const t = setTimeout(() => setPauseScreenDue(true), PAUSE_SCREEN_DELAY_MS)
+    return () => clearTimeout(t)
+  }, [playing, hasPlayed, src])
+  useEffect(() => { setHasPlayed(false); setHasEnded(false) }, [src])
   useEffect(() => () => clearTimeout(bufferingTimerRef.current), [])
 
   // Sync refs so keyboard handler always has fresh values without stale closures
@@ -1846,6 +1862,15 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
     : Boolean(onShowEpisodes)
   const subsShortLabel  = !hasSubs ? 'Subtitles' : subtitlesEnabled ? activeSubLabel : 'Subtitles'
 
+  // Paused for a moment: a title card over a dimmed frame — what you're
+  // watching, Resume / Start over, and the next few episodes.
+  const showPauseScreen = pauseScreenDue && !playing && hasPlayed && !hasEnded && !isDragging
+    && !playerError && !showCountdown && !showSettings && !showEpisodes && !castConnected
+  const pauseCard   = pauseInfo || (title ? { title } : null)
+  const upNextEps   = Array.isArray(episodes) && onSelectEpisode
+    ? episodes.map((ep, i) => ({ ep, i })).slice(activeEpisodeIndex + 1, activeEpisodeIndex + 5)
+    : []
+
   return (
     <div
       ref={containerRef}
@@ -1894,7 +1919,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
 
         {/* Large center play button — before the first play, and when paused in
             full screen; on the page the deck's play button is right below. */}
-        {!playing && !playerError && (currentTime < 0.5 || autoHide) && (
+        {!playing && !playerError && !showPauseScreen && (currentTime < 0.5 || autoHide) && (
           <button
             className={styles.centerPlayBtn}
             onClick={(e) => { e.stopPropagation(); togglePlay() }}
@@ -1940,6 +1965,8 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
           }}
           onPlay={() => {
             setPlaying(true)
+            setHasPlayed(true)
+            setHasEnded(false)
             onPlayingChange?.(true)
             if (firstPlayRef.current && !mutedRef.current) {
               firstPlayRef.current = false
@@ -2067,6 +2094,90 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
           </div>
         )}
 
+        {showPauseScreen && pauseCard && (
+          <div
+            className={styles.pauseScreen}
+            role="group"
+            aria-label={`Paused: ${pauseCard.title}`}
+            onClick={(e) => { e.stopPropagation(); togglePlay() }}
+          >
+            <div
+              className={styles.pauseCard}
+              onClick={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onTouchEnd={(e) => e.stopPropagation()}
+            >
+              <span className={styles.pauseKicker}>
+                <Pause size={13} fill="currentColor" aria-hidden="true" /> Paused
+              </span>
+              <h2 className={styles.pauseTitle}>{pauseCard.title}</h2>
+              {pauseCard.subtitle && <p className={styles.pauseSub}>{pauseCard.subtitle}</p>}
+              {pauseCard.meta?.length > 0 && (
+                <p className={styles.pauseMeta}>
+                  {pauseCard.meta.map((m, i) => (
+                    <span key={`${m}-${i}`} className={i === 0 && pauseCard.metaBadge ? styles.pauseBadge : undefined}>{m}</span>
+                  ))}
+                </p>
+              )}
+              {pauseCard.synopsis && <p className={styles.pauseSynopsis}>{pauseCard.synopsis}</p>}
+              <div className={styles.pauseActions}>
+                <button type="button" className={styles.pauseResumeBtn} onClick={togglePlay}>
+                  <Play size={17} fill="currentColor" aria-hidden="true" />
+                  {currentTime >= 5 ? `Resume from ${formatTime(currentTime)}` : 'Resume'}
+                </button>
+                {currentTime >= 5 && (
+                  <button
+                    type="button"
+                    className={styles.pauseRestartBtn}
+                    onClick={() => { if (videoRef.current) videoRef.current.currentTime = 0; togglePlay() }}
+                  >
+                    Start over
+                  </button>
+                )}
+              </div>
+              {duration > 0 && !isLive && (
+                <div className={styles.pauseProgress}>
+                  <span className={styles.pauseProgressBar} aria-hidden="true">
+                    <span style={{ width: `${progress}%` }} />
+                  </span>
+                  {Math.max(1, Math.round(remaining / 60))} min left
+                </div>
+              )}
+            </div>
+
+            {upNextEps.length > 0 && (
+              <div
+                className={styles.pauseNext}
+                onClick={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+                onTouchEnd={(e) => e.stopPropagation()}
+              >
+                <p className={styles.pauseNextHead}>Up next</p>
+                <div className={styles.pauseNextRow}>
+                  {upNextEps.map(({ ep, i }, k) => (
+                    <button
+                      key={ep.number}
+                      type="button"
+                      className={`${styles.pauseEp} ${k === 0 ? styles.pauseEpFirst : ''}`}
+                      onClick={() => onSelectEpisode(i)}
+                      aria-label={`Play episode ${ep.number}${ep.title ? `: ${ep.title}` : ''}`}
+                    >
+                      <span className={styles.pauseEpThumb}>
+                        {ep.thumbUrl ? <img src={ep.thumbUrl} alt="" loading="lazy" /> : null}
+                        {k === 0 && <span className={styles.pauseEpTag}>Next</span>}
+                      </span>
+                      <span className={styles.pauseEpTitle}>
+                        E{ep.number}{ep.title ? ` · ${ep.title}` : ''}
+                        {ep.duration && <span className={styles.pauseEpDur}> {ep.duration}</span>}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* "Up next" episode countdown — bottom-right, appears after video ends */}
         {showCountdown && nextEp?.locked && (
           <div
@@ -2136,7 +2247,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
         )}
 
         {/* Resumed where the viewer left off — one tap to start over */}
-        {resumedAt != null && (
+        {resumedAt != null && !showPauseScreen && (
           <div className={styles.resumeChip} role="status" onClick={(e) => e.stopPropagation()} onTouchEnd={(e) => e.stopPropagation()}>
             <span>Resumed at {formatTime(resumedAt)}</span>
             <button
@@ -2150,7 +2261,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
         )}
 
         {/* "Next episode" pill in the last 30 s (before the end-of-video countdown) */}
-        {nextEp && onNextEp && !showCountdown && !upNextDismissed && duration > 120
+        {nextEp && onNextEp && !showCountdown && !showPauseScreen && !upNextDismissed && duration > 120
           && duration - currentTime <= 30 && duration - currentTime > 1 && (
           <UpNextPill
             nextEp={nextEp}
