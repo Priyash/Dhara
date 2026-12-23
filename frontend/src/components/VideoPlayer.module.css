@@ -2028,12 +2028,17 @@
 }
 
 .pauseCard {
+  text-shadow: 0 1px 14px rgba(0,0,0,0.55);
   display: flex;
   flex-direction: column;
   gap: 12px;
   max-width: min(560px, 54cqw);
   cursor: default;
   animation: pauseCardIn 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pauseScreen, .pauseCard, .pauseNext { animation: none; }
 }
 
 @keyframes pauseCardIn {
@@ -2131,8 +2136,9 @@
 .pauseResumeBtn:hover { background: #be185d; }
 
 .pauseRestartBtn {
-  border: 1px solid rgba(255,255,255,0.3);
-  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.38);
+  background: rgba(10,10,14,0.55);
+  backdrop-filter: blur(6px);
   font-weight: 600;
 }
 

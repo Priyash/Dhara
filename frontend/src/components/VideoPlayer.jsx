@@ -295,6 +295,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
   const [hasPlayed,       setHasPlayed]       = useState(false)
   const [hasEnded,        setHasEnded]        = useState(false)
   const [pauseScreenDue,  setPauseScreenDue]  = useState(false)
+  const pauseResumeRef = useRef(null)
   useEffect(() => {
     if (resumedAt == null) return undefined
     const t = setTimeout(() => setResumedAt(null), 10_000)
@@ -1867,6 +1868,14 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
   const showPauseScreen = pauseScreenDue && !playing && hasPlayed && !hasEnded && !isDragging
     && !playerError && !showCountdown && !showSettings && !showEpisodes && !castConnected
   const pauseCard   = pauseInfo || (title ? { title } : null)
+
+  // Keyboard users who paused land on Resume, so Enter / Space carries on.
+  useEffect(() => {
+    if (!showPauseScreen || !pauseCard) return
+    // Touch screens skip this: a focus ring on a tap-only device is just noise.
+    if (typeof window.matchMedia === 'function' && !window.matchMedia('(hover: hover)').matches) return
+    pauseResumeRef.current?.focus({ preventScroll: true })
+  }, [showPauseScreen, !!pauseCard])  // eslint-disable-line react-hooks/exhaustive-deps
   const upNextEps   = Array.isArray(episodes) && onSelectEpisode
     ? episodes.map((ep, i) => ({ ep, i })).slice(activeEpisodeIndex + 1, activeEpisodeIndex + 5)
     : []
@@ -2121,7 +2130,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
               )}
               {pauseCard.synopsis && <p className={styles.pauseSynopsis}>{pauseCard.synopsis}</p>}
               <div className={styles.pauseActions}>
-                <button type="button" className={styles.pauseResumeBtn} onClick={togglePlay}>
+                <button type="button" ref={pauseResumeRef} className={styles.pauseResumeBtn} onClick={togglePlay}>
                   <Play size={17} fill="currentColor" aria-hidden="true" />
                   {currentTime >= 5 ? `Resume from ${formatTime(currentTime)}` : 'Resume'}
                 </button>
