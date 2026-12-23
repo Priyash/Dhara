@@ -223,6 +223,13 @@ export default function PaywallModal() {
 
   const busy = [STAGE.LOADING, STAGE.CHECKOUT, STAGE.VERIFYING].includes(stage)
 
+  // Escape closes the paywall, but not while a payment is in flight
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape' && !busy) setShowPaywall(false) }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [busy, setShowPaywall])
+
   const idleLabel = isSamePlan
     ? 'Current Plan'
     : isSubscribed

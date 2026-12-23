@@ -1323,8 +1323,9 @@ export default function Admin() {
     )
     try {
       await updateAdminContent(item._id, { isPremium: !item.isPremium })
-    } catch {
-      // Revert on failure
+    } catch (e) {
+      // Revert on failure, and say so — otherwise the switch just snaps back unexplained
+      showToast({ type:'error', message: e?.message || 'Could not change premium status' })
       setContentItems((prev) =>
         prev.map((c) => c._id === item._id ? { ...c, isPremium: item.isPremium } : c)
       )
@@ -1591,7 +1592,7 @@ export default function Admin() {
     try {
       const data = await listAdminReels({ status: 'all', limit: 100 })
       setAdminReels(data.items || [])
-    } catch { setAdminReels([]) }
+    } catch (e) { setAdminReels([]); showToast({ type:'error', message: e?.message || 'Could not load reels' }) }
     finally { setReelsLoading(false) }
   }
 

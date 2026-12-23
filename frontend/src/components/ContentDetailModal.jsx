@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { X, Play, Plus, Check, ThumbsUp, ThumbsDown, Crown, Globe, Star, Clapperboard, Share2 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useStore } from '../store/useStore'
@@ -19,6 +19,12 @@ function formatReviewCount(n) {
 
 export default function ContentDetailModal() {
   const navigate   = useNavigate()
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') useStore.getState().setSelectedItem(null) }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
+
   const {
     selectedItem: item,
     setSelectedItem,
