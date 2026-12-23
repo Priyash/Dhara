@@ -339,6 +339,7 @@ function ReelPlayer({ startId }) {
   const stageRef         = useRef(null)
   const swipeStartRef    = useRef(null)
   const mouseDownRef     = useRef(null)   // desktop drag/click tracking
+  const [playerLoadFailed, setPlayerLoadFailed] = useState(false)
   const lastTouchRef     = useRef(0)      // suppress synthetic mouse events after touch
   const wheelCooldownRef = useRef(false)  // debounce wheel navigation
 
@@ -392,7 +393,7 @@ function ReelPlayer({ startId }) {
     }
 
     run()
-      .catch((err) => console.error('[reels load]', err?.message))
+      .catch((err) => { console.error('[reels load]', err?.message); setPlayerLoadFailed(true) })
       .finally(() => setLoading(false))
   }, [authLoading, isLoggedIn])
 
@@ -659,6 +660,7 @@ function ReelPlayer({ startId }) {
           <button className={styles.gateBtnGhost} onClick={() => openAuth('signup', '/reels')}>Create Free Account</button>
         </div>
         <p className={styles.gateFine}>Free trial available · No credit card required</p>
+        <button className={styles.gateBtnGhost} style={{ marginTop: 8 }} onClick={() => navigate('/')}>Back to Home</button>
       </div>
     </div>
   )
@@ -668,8 +670,10 @@ function ReelPlayer({ startId }) {
   if (!reels.length) return (
     <div className={styles.gate}>
       <div className={styles.gateCard}>
-        <p className={styles.gateTitle}>No reels yet</p>
-        <button className={styles.gateBtn} onClick={() => navigate('/reels')}>Back to Reels</button>
+        <p className={styles.gateTitle}>{playerLoadFailed ? "Couldn't load reels" : 'No reels yet'}</p>
+        {playerLoadFailed && <p className={styles.gateSub}>Check your connection and try again.</p>}
+        {playerLoadFailed && <button className={styles.gateBtn} onClick={() => window.location.reload()}>Try again</button>}
+        <button className={playerLoadFailed ? styles.gateBtnGhost : styles.gateBtn} onClick={() => navigate('/reels')}>Back to Reels</button>
       </div>
     </div>
   )
