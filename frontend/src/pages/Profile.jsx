@@ -73,6 +73,7 @@ export default function Profile() {
   } = useStore()
 
   const [watchlistItems, setWatchlistItems] = useState([])
+  const [watchlistFailed, setWatchlistFailed] = useState(false)
   const [loadingWatchlist, setLoadingWatchlist] = useState(false)
   const [sessionNotice, setSessionNotice] = useState('')
   const [sessionError, setSessionError] = useState('')
@@ -121,9 +122,10 @@ export default function Profile() {
       .then((items) => {
         if (cancelled) return
         setWatchlistItems(items)
+        setWatchlistFailed(false)
       })
       .catch(() => {
-        if (!cancelled) setWatchlistItems([])
+        if (!cancelled) { setWatchlistItems([]); setWatchlistFailed(true) }
       })
       .finally(() => {
         if (!cancelled) setLoadingWatchlist(false)
@@ -849,6 +851,8 @@ export default function Profile() {
 
         {loadingWatchlist ? (
           <p className={styles.empty}>Loading watchlist...</p>
+        ) : watchlistFailed ? (
+          <p className={styles.empty}>Couldn't load your watchlist. Check your connection and reload the page.</p>
         ) : watchlistItems.length === 0 ? (
           <p className={styles.empty}>No saved titles yet. Start browsing and add favorites.</p>
         ) : (

@@ -2691,15 +2691,15 @@ export default function CreatorStudio() {
                   <p className={styles.reviewNote}>
                     Once submitted, your content will be reviewed by the Dhara team. You'll be able to see the status in your studio.
                   </p>
-                  {submitError && (
-                    <p className={styles.submitError}><AlertTriangle size={13} /> {submitError}</p>
-                  )}
                 </div>
+              )}
+              {submitError && (
+                <p className={styles.submitError} role="alert"><AlertTriangle size={13} /> {submitError}</p>
               )}
             </div>
 
             <div className={styles.modalFooter}>
-              <button className={styles.ghostBtn} onClick={() => step > 0 ? setStep(step - 1) : closeModal()}>
+              <button className={styles.ghostBtn} onClick={() => { setSubmitError(''); if (step > 0) setStep(step - 1); else closeModal() }}>
                 {step === 0 ? 'Cancel' : '← Back'}
               </button>
               {step < activeSteps.length - 1 ? (

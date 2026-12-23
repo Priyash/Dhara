@@ -31,7 +31,7 @@ export default function UsersTab({ showToast }) {
     setLoading(true); setError('')
     try {
       const res = await listAdminUsers({ q: nextQuery, page: nextPage })
-      if (ticket === reqRef.current) setData(res)
+      if (ticket === reqRef.current) setData({ users: [], total: 0, pages: 1, ...res, users: Array.isArray(res?.users) ? res.users : [] })
     } catch (e) {
       if (ticket === reqRef.current) setError(e?.message || 'Could not load users')
     } finally {

@@ -24,7 +24,7 @@ const WATCH_STATE_WAIT_MS = 2500
 function describeStreamError(err) {
   const msg = err?.message || ''
   if (msg.includes('TOO_MANY_STREAMS') || msg.includes('concurrent stream')) return { kind: 'screens', message: msg }
-  if (err instanceof TypeError || !navigator.onLine) return { kind: 'offline', message: 'Check your connection and try again.' }
+  if (err instanceof TypeError || err?.network || !navigator.onLine) return { kind: 'offline', message: 'Check your connection and try again.' }
   return { kind: 'generic', message: 'We couldn\'t start this video. Please try again in a moment.' }
 }
 
@@ -116,7 +116,7 @@ export default function Watch() {
           })
           .catch(() => {})
       })
-      .catch((err) => setContentError(err instanceof TypeError || !navigator.onLine ? 'offline' : 'notfound'))
+      .catch((err) => setContentError(err instanceof TypeError || err?.network || !navigator.onLine ? 'offline' : 'notfound'))
       .finally(() => setLoading(false))
   }, [id, loadAttempt])
 

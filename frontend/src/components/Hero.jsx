@@ -30,6 +30,7 @@ export default function Hero() {
   const { muted, toggleMuted, openItem, isLoggedIn, openAuth } = useStore()
   const navigate   = useNavigate()
   const [items,     setItems]     = useState([])
+  const [settled,   setSettled]   = useState(false)   // true once the request has finished, success or not
   const [active,    setActive]    = useState(0)
   const [paused,    setPaused]    = useState(false)
   const timerRef     = useRef(null)
@@ -37,7 +38,7 @@ export default function Hero() {
   const touchStartY  = useRef(null)
 
   useEffect(() => {
-    fetchFeaturedContent().then(setItems).catch(() => {})
+    fetchFeaturedContent().then(setItems).catch(() => {}).finally(() => setSettled(true))
   }, [])
 
   const goTo = useCallback((idx) => {
@@ -91,7 +92,8 @@ export default function Hero() {
     touchStartY.current = null
   }, [])
 
-  if (items.length === 0) return <div className={styles.hero} aria-hidden="true" />
+  // Keep the tall placeholder while loading (no layout jump); once settled with nothing to show, take no space
+  if (items.length === 0) return <div className={settled ? undefined : styles.hero} style={settled ? { height: 88 } : undefined} aria-hidden="true" />
 
   const featured    = items[active]
   const cleanTitle  = stripExtension(featured.title)

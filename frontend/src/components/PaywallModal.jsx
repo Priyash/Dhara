@@ -234,7 +234,7 @@ export default function PaywallModal() {
     ? 'Current Plan'
     : isSubscribed
       ? 'Switch to This Plan'
-      : 'Start Watching Now'
+      : `Pay ${PLANS.find((p) => p.id === selected)?.price || ''} now`.replace('  ', ' ').trim()
 
   const ctaLabel = {
     [STAGE.IDLE]:      idleLabel,
@@ -413,7 +413,7 @@ export default function PaywallModal() {
 
             {/* CTA */}
             <button
-              className={`${styles.cta} ${busy || isSamePlan ? styles.ctaBusy : ''} ${stage === STAGE.ERROR ? styles.ctaError : ''}`}
+              className={`${styles.cta} ${isFree ? styles.ctaSecondary : ''} ${busy || isSamePlan ? styles.ctaBusy : ''} ${stage === STAGE.ERROR ? styles.ctaError : ''}`}
               onClick={handleSubscribe}
               disabled={busy || isSamePlan || awaitingConfirm}
             >

@@ -1603,15 +1603,15 @@ export default function Admin() {
   const loadCreatorApplications = async (status = appStatusFilter) => {
     try {
       const data = await listCreatorApplications({ status })
-      setCreatorApplications(data)
-    } catch { /* non-critical */ }
+      setCreatorApplications(Array.isArray(data) ? data : (data?.items ?? []))
+    } catch (e) { showToast({ type:'error', message: e?.message || 'Could not load creator applications' }) }
   }
 
   const loadSubmissions = async (status = subStatusFilter) => {
     try {
       const data = await listAdminSubmissions({ status })
-      setSubmissions(data)
-    } catch { /* non-critical */ }
+      setSubmissions(Array.isArray(data) ? data : (data?.items ?? []))
+    } catch (e) { showToast({ type:'error', message: e?.message || 'Could not load submissions' }) }
   }
 
   // ── Creator Hub handlers ──────────────────────────────────────────────────

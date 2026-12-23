@@ -141,8 +141,17 @@ export default function Home() {
         {/* ── Content load error ── */}
         {contentError && !contentLoading && (
           <div className={styles.contentError}>
-            <p>Could not load content. Check your connection.</p>
-            <button onClick={() => loadContent()}>Retry</button>
+            <p className={styles.contentErrorTitle}>Couldn't load titles</p>
+            <p>Check your connection and try again.</p>
+            <button onClick={() => loadContent()}>Try again</button>
+          </div>
+        )}
+
+        {/* ── Empty catalogue ── */}
+        {!contentError && !contentLoading && content.length === 0 && (
+          <div className={styles.contentError}>
+            <p className={styles.contentErrorTitle}>New titles are on their way</p>
+            <p>Nothing to watch here just yet — please check back soon.</p>
           </div>
         )}
 

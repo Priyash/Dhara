@@ -70,6 +70,7 @@ function ReelGrid() {
   const [page,        setPage]        = useState(1)
   const [hasMore,     setHasMore]     = useState(false)
   const [loading,     setLoading]     = useState(true)
+  const [loadFailed,  setLoadFailed]  = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [topHashtags, setTopHashtags] = useState([])
 
@@ -88,12 +89,13 @@ function ReelGrid() {
       if (tag) params.hashtag = tag
       const data = await fetchReels(params)
       const items = data.items || []
+      setLoadFailed(false)
       if (pg === 1) setReels(items)
       else          setReels((prev) => [...prev, ...items])
       setTotal(data.total || 0)
       setHasMore((data.page || 1) < (data.pages || 1))
     } catch {
-      if (pg === 1) setReels([])
+      if (pg === 1) { setReels([]); setLoadFailed(true) }
     } finally {
       setLoading(false)
       setLoadingMore(false)
@@ -192,6 +194,15 @@ function ReelGrid() {
           {Array.from({ length: 12 }).map((_, i) => (
             <div key={i} className={styles.skelCard} />
           ))}
+        </div>
+      ) : loadFailed && reels.length === 0 ? (
+        <div className={styles.gridEmpty} role="alert">
+          <Zap size={32} className={styles.gridEmptyIcon} />
+          <p className={styles.gridEmptyTitle}>Couldn't load reels</p>
+          <p className={styles.gridEmptySub}>Check your connection and try again.</p>
+          <button className={styles.gridEmptyClear} onClick={() => { setLoading(true); load(tab, hashtag, 1) }}>
+            Try again
+          </button>
         </div>
       ) : reels.length === 0 ? (
         <div className={styles.gridEmpty}>

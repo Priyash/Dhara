@@ -393,3 +393,12 @@
     gap: 6px;
   }
 }
+
+/* When a free trial is offered above, "pay now" is the quieter second choice */
+.ctaSecondary {
+  background: transparent;
+  border: 1px solid var(--color-accent);
+  color: var(--color-accent);
+  animation: none;
+}
+.ctaSecondary:hover:not(:disabled) { background: rgba(219,39,119,0.12); opacity: 1; }
