@@ -32,6 +32,7 @@ async function runRenewalReminders() {
 
     const baseFilter = {
       subscriptionStatus:     'active',
+      subscriptionCancelledAt: null,   // a cancelled subscription isn't renewing — no reminder
       subscriptionExpiresAt:  { $gte: windowStart, $lte: windowEnd },
       $or: [
         { renewalReminderSentAt: null },
@@ -84,6 +85,12 @@ async function runRenewalReminders() {
 async function runExpiryCheck() {
   const now = new Date()
   try {
+    // cancelled → lapsed: they stopped renewal and the paid period is over — no grace week
+    await User.updateMany(
+      { subscriptionStatus: 'active', subscriptionCancelledAt: { $ne: null }, subscriptionExpiresAt: { $lt: now } },
+      { $set: { subscriptionStatus: 'lapsed', subscriptionExpiresAt: null, subscriptionCancelledAt: null, graceEndsAt: null } }
+    )
+
     // active → grace: subscription window closed
     const toGrace = await User.updateMany(
       { subscriptionStatus: 'active', subscriptionExpiresAt: { $lt: now } },

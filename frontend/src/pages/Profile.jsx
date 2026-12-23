@@ -94,6 +94,7 @@ export default function Profile() {
 
   const [paymentHistory, setPaymentHistory]   = useState([])
   const [loadingHistory, setLoadingHistory]   = useState(false)
+  const [showAllWatchlist, setShowAllWatchlist] = useState(false)
   const [showCancelConfirm, setShowCancelConfirm] = useState(false)
   const [cancelling,       setCancelling]         = useState(false)
   const [cancelError,      setCancelError]         = useState('')
@@ -119,7 +120,7 @@ export default function Profile() {
     fetchWatchlistItems()
       .then((items) => {
         if (cancelled) return
-        setWatchlistItems(items.slice(0, 6))
+        setWatchlistItems(items)
       })
       .catch(() => {
         if (!cancelled) setWatchlistItems([])
@@ -159,7 +160,13 @@ export default function Profile() {
     return days > 0 ? days : 0
   }, [user?.subscriptionStatus, user?.trialEndsAt])
 
-  const canCancelSubscription = ['trial', 'active', 'grace'].includes(user?.subscriptionStatus)
+  const cancelledButPaid = Boolean(user?.subscriptionCancelledAt) && user?.subscriptionStatus === 'active'
+  const canCancelSubscription = ['trial', 'active', 'grace'].includes(user?.subscriptionStatus) && !user?.subscriptionCancelledAt
+  const accessUntilLabel = user?.subscriptionExpiresAt
+    ? new Date(user.subscriptionExpiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+    : ''
+  // A paying subscriber keeps the time they've paid for; trials and failed-payment accounts end now
+  const cancelKeepsAccess = user?.subscriptionStatus === 'active' && Boolean(accessUntilLabel)
 
   const runCancelSubscription = async () => {
     setCancelling(true)
@@ -415,6 +422,17 @@ export default function Profile() {
           <button className={styles.primaryBtn} onClick={openPaywall} style={{ background: 'linear-gradient(135deg,#e11d48,#be123c)', color: '#fff' }}>
             Renew Now
           </button>
+        </section>
+      )}
+
+      {cancelledButPaid && (
+        <section className={styles.upsell}>
+          <div>
+            <p className={styles.upsellEyebrow}>Subscription cancelled</p>
+            <h2 className={styles.upsellTitle}>Premium access until {accessUntilLabel}</h2>
+            <p className={styles.upsellSub}>It won't renew. Subscribe again any time to keep watching after that.</p>
+          </div>
+          <button className={styles.primaryBtn} onClick={openPaywall}>Resume plan</button>
         </section>
       )}
 
@@ -835,7 +853,7 @@ export default function Profile() {
           <p className={styles.empty}>No saved titles yet. Start browsing and add favorites.</p>
         ) : (
           <div className={styles.grid}>
-            {watchlistItems.map((item) => (
+            {(showAllWatchlist ? watchlistItems : watchlistItems.slice(0, 6)).map((item) => (
               <PosterCard
                 key={item.id}
                 item={item}
@@ -845,6 +863,13 @@ export default function Profile() {
             ))}
           </div>
         )}
+        {watchlistItems.length > 6 && (
+          <div style={{ display: 'flex', justifyContent: 'center', marginTop: 16 }}>
+            <button className={styles.ghostBtn} onClick={() => setShowAllWatchlist((v) => !v)}>
+              {showAllWatchlist ? 'Show fewer' : `Show all ${watchlistItems.length}`}
+            </button>
+          </div>
+        )}
       </section>
 
       {showCancelConfirm && createPortal(
@@ -852,7 +877,9 @@ export default function Profile() {
           <div className={styles.modalCard}>
             <h3 className={styles.modalTitle}>Cancel subscription?</h3>
             <p className={styles.modalSub}>
-              You'll lose access to premium content immediately. You can re-subscribe anytime.
+              {cancelKeepsAccess
+                ? `It won't renew. You keep premium access until ${accessUntilLabel}, and can re-subscribe anytime.`
+                : "You'll lose access to premium content immediately. You can re-subscribe anytime."}
             </p>
             {cancelError && (
               <p style={{ fontSize: 13, color: '#f87171', margin: '8px 0 0', fontFamily: 'var(--font-body)' }}>{cancelError}</p>

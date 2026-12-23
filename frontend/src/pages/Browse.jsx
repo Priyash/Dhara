@@ -25,8 +25,9 @@ export default function Browse() {
   const { isSubscribed, openItem } = useStore()
 
   // ── Filter state ─────────────────────────────────────────────────────────
-  const [activeType,   setActiveType]   = useState('All')
-  const [activeFilter, setActiveFilter] = useState('All')
+  // Start from the URL so a deep link fetches once, not twice
+  const [activeType,   setActiveType]   = useState(() => (VALID_TYPES.includes(searchParams.get('type')) ? searchParams.get('type') : 'All'))
+  const [activeFilter, setActiveFilter] = useState(() => (FILTERS.includes(searchParams.get('filter')) ? searchParams.get('filter') : 'All'))
   const [activeGenre,  setActiveGenre]  = useState('All')
   const [sortBy,       setSortBy]       = useState('rating')
   const [genreOpen,    setGenreOpen]    = useState(false)
@@ -39,6 +40,10 @@ export default function Browse() {
   const [hasMore,      setHasMore]      = useState(false)
   const [loading,      setLoading]      = useState(true)
   const [loadingMore,  setLoadingMore]  = useState(false)
+  const [loadError,    setLoadError]    = useState(false)
+  const [retryKey,     setRetryKey]     = useState(0)
+  // Bumped on every filter change so a slow "load more" from the old filter can't append to the new list
+  const requestRef = useRef(0)
   const [genreFacets,  setGenreFacets]  = useState([])
 
   // Sync URL params → filter state
@@ -51,14 +56,16 @@ export default function Browse() {
     setGenreOpen(false)
   }, [searchParams])
 
-  // Close genre dropdown on outside click
+  // Close genre dropdown on outside click or Escape
   useEffect(() => {
     if (!genreOpen) return
     const handler = (e) => {
       if (!genreDropdownRef.current?.contains(e.target)) setGenreOpen(false)
     }
+    const onKey = (e) => { if (e.key === 'Escape') setGenreOpen(false) }
     document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('mousedown', handler); document.removeEventListener('keydown', onKey) }
   }, [genreOpen])
 
   // ── Fetch genre facets when type or access filter changes ─────────────────
@@ -78,7 +85,10 @@ export default function Browse() {
   // ── Fetch content page 1 when any filter changes ─────────────────────────
   useEffect(() => {
     const controller = new AbortController()
+    requestRef.current += 1
     setLoading(true)
+    setLoadError(false)
+    setLoadingMore(false)
     setItems([])
     setPage(1)
 
@@ -90,26 +100,37 @@ export default function Browse() {
         setHasMore(result.page < result.pages)
         setLoading(false)
       })
-      .catch(() => { if (!controller.signal.aborted) setLoading(false) })
+      .catch(() => {
+        if (controller.signal.aborted) return
+        setLoadError(true)
+        setHasMore(false)
+        setTotal(0)
+        setLoading(false)
+      })
 
     return () => controller.abort()
-  }, [activeType, activeFilter, activeGenre, sortBy])
+  }, [activeType, activeFilter, activeGenre, sortBy, retryKey])
 
   // ── Load more ─────────────────────────────────────────────────────────────
   const loadMore = useCallback(() => {
     if (loadingMore || !hasMore) return
     const nextPage = page + 1
+    const ticket   = requestRef.current
     setLoadingMore(true)
 
     const params = buildParams(activeType, activeFilter, activeGenre, sortBy, nextPage)
     fetchContent(params)
       .then((result) => {
-        setItems((prev) => [...prev, ...result.items])
+        if (ticket !== requestRef.current) return   // filters changed while this was in flight
+        setItems((prev) => {
+          const seen = new Set(prev.map((i) => i._id || i.id))
+          return [...prev, ...result.items.filter((i) => !seen.has(i._id || i.id))]
+        })
         setPage(nextPage)
         setHasMore(result.page < result.pages)
         setLoadingMore(false)
       })
-      .catch(() => setLoadingMore(false))
+      .catch(() => { if (ticket === requestRef.current) setLoadingMore(false) })
   }, [page, hasMore, loadingMore, activeType, activeFilter, activeGenre, sortBy])
 
   const { label, eyebrow, Icon, accent } = SECTION_META[activeType] || SECTION_META.All
@@ -138,7 +159,7 @@ export default function Browse() {
               <div className={styles.heroMeta}>
                 {loading ? (
                   <span className={styles.heroCount}>Loading…</span>
-                ) : (
+                ) : loadError ? null : (
                   <span className={styles.heroCount}>
                     {total} title{total !== 1 ? 's' : ''}
                   </span>
@@ -267,6 +288,14 @@ export default function Browse() {
           {Array.from({ length: PAGE_SIZE }).map((_, i) => (
             <div key={i} className={styles.skeletonCard} />
           ))}
+        </div>
+      ) : loadError ? (
+        <div className={styles.emptyState} role="alert">
+          <p className={styles.emptyTitle}>Couldn't load titles</p>
+          <p className={styles.emptySub}>Check your connection and try again.</p>
+          <div style={{ display: 'flex', gap: '10px', marginTop: '16px', justifyContent: 'center' }}>
+            <button className={styles.emptyClear} onClick={() => setRetryKey((k) => k + 1)}>Try again</button>
+          </div>
         </div>
       ) : items.length === 0 ? (
         <div className={styles.emptyState}>

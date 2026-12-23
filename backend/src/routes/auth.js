@@ -23,6 +23,7 @@ function serializeUser(u, { isAdmin = false } = {}) {
     subscriptionStatus:    u.subscriptionStatus,
     subscriptionPlan:      u.subscriptionPlan,
     subscriptionExpiresAt: u.subscriptionExpiresAt,
+    subscriptionCancelledAt: u.subscriptionCancelledAt ?? null,
     trialEndsAt:           u.trialEndsAt,
     graceEndsAt:           u.graceEndsAt,
     watchlist:             u.watchlist,

@@ -364,6 +364,20 @@ export async function listAdminContent({ showDeleted = false } = {}) {
   return request(showDeleted ? '/api/admin/content?showDeleted=true' : '/api/admin/content')
 }
 
+export async function listAdminUsers({ q = '', page = 1 } = {}) {
+  const qs = new URLSearchParams({ page: String(page) })
+  if (q) qs.set('q', q)
+  return request(`/api/admin/users?${qs}`)
+}
+
+export async function getAdminUser(id) {
+  return request(`/api/admin/users/${id}`)
+}
+
+export async function updateAdminUserSubscription(id, body) {
+  return request(`/api/admin/users/${id}/subscription`, { method: 'POST', body: JSON.stringify(body) })
+}
+
 export async function restoreAdminContent(id) {
   return request(`/api/admin/content/${id}/restore`, { method: 'POST' })
 }
