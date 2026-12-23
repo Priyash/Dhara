@@ -1,3 +1,4 @@
+import useUnloadGuard from '../hooks/useUnloadGuard'
 import { useEffect, useMemo, useCallback, useState, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -762,6 +763,7 @@ export default function Admin() {
 
   // ── Payment provider ──────────────────────────────────────────────────────
   const [paymentConfig, setPaymentConfig]   = useState(null)
+  const [paymentConfigFailed, setPaymentConfigFailed] = useState(false)
   const [paymentBusy, setPaymentBusy]       = useState(false)
   const [copiedWebhook, setCopiedWebhook]   = useState(null)
   const [showLiveConfirm, setShowLiveConfirm] = useState(false)
@@ -896,14 +898,14 @@ export default function Admin() {
       listAdminContent(),
       listUploadJobs(40).catch(() => []),
       listBunnyCollections().catch(() => []),
-      getPaymentConfig().catch(() => null),
+      getPaymentConfig().catch(() => { setPaymentConfigFailed(true); return null }),
     ])
     setCollections(collectionData)
     setContentItems(contentData)
     setJobs(jobData)
     setJobsLastRefreshed(new Date())
     setBunnyCollections(bunnyCollectionData)
-    if (paymentData) setPaymentConfig(paymentData)
+    if (paymentData) { setPaymentConfig(paymentData); setPaymentConfigFailed(false) }
     checkTransitions(jobData)
   }
 
@@ -1155,6 +1157,8 @@ export default function Admin() {
     () => jobs.some((j) => ['uploading', 'processing', 'queued'].includes(j.status)),
     [jobs]
   )
+  useUnloadGuard(adminAllowed && jobs.some((j) => j.status === 'uploading'))
+
   useEffect(() => {
     if (!adminAllowed || !hasInProgressJobs) return
     const timer = setInterval(() => { loadDataRef.current().catch(() => {}) }, 5000)
@@ -1779,7 +1783,7 @@ export default function Admin() {
     try {
       const data = await listAdminShelves()
       setShelves(data)
-    } catch { /* non-critical */ }
+    } catch (e) { showToast({ type:'error', message: e?.message || 'Could not load shelves' }) }
     finally { setShelvesLoading(false) }
   }
 
@@ -3959,7 +3963,16 @@ export default function Admin() {
 
       {activeTab === 'payments' && !paymentConfig && (
         <div className={styles.paymentsPanel}>
-          <p className={styles.empty}>Loading payment config…</p>
+          {paymentConfigFailed ? (
+            <>
+              <p className={styles.empty}>Couldn't load the payment configuration.</p>
+              <button className={styles.primaryBtn} onClick={() => { setPaymentConfigFailed(false); loadData().catch(() => setPaymentConfigFailed(true)) }}>
+                Try again
+              </button>
+            </>
+          ) : (
+            <p className={styles.empty}>Loading payment config…</p>
+          )}
         </div>
       )}
 
