@@ -1622,7 +1622,8 @@
   border: 1px solid rgba(248, 113, 113, 0.2);
   border-radius: var(--radius-md);
   padding: 10px 14px;
-  margin: 16px 0 0;
+  margin: 0 24px 12px;
+  flex-shrink: 0;
 }
 
 /* ── Buttons ──────────────────────────────────────────────────────────────── */
@@ -3543,4 +3544,11 @@
   width: 30px;
   text-align: right;
   flex-shrink: 0;
+}
+
+/* Phone: the 4-step indicator overflowed the modal — show only the current step's label */
+@media (max-width: 520px) {
+  .stepIndicator { padding: 14px 12px; }
+  .stepLabel:not(.stepLabelActive) { display: none; }
+  .stepLine { width: 14px; margin: 0 4px; }
 }

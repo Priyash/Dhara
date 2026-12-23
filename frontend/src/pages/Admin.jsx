@@ -1159,6 +1159,17 @@ export default function Admin() {
   )
   useUnloadGuard(adminAllowed && jobs.some((j) => j.status === 'uploading'))
 
+  // Escape closes the top-most open popup — same effect as clicking outside it
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return
+      const open = document.querySelectorAll('[class*="modalBackdrop"]')
+      if (open.length) open[open.length - 1].click()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
+
   useEffect(() => {
     if (!adminAllowed || !hasInProgressJobs) return
     const timer = setInterval(() => { loadDataRef.current().catch(() => {}) }, 5000)

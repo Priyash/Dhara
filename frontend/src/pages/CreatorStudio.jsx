@@ -2693,10 +2693,12 @@ export default function CreatorStudio() {
                   </p>
                 </div>
               )}
-              {submitError && (
-                <p className={styles.submitError} role="alert"><AlertTriangle size={13} /> {submitError}</p>
-              )}
             </div>
+
+            {/* Outside the scrolling body so it is always visible, whichever field is on screen */}
+            {submitError && (
+              <p className={styles.submitError} role="alert"><AlertTriangle size={13} /> {submitError}</p>
+            )}
 
             <div className={styles.modalFooter}>
               <button className={styles.ghostBtn} onClick={() => { setSubmitError(''); if (step > 0) setStep(step - 1); else closeModal() }}>
