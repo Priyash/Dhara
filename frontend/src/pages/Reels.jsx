@@ -52,6 +52,16 @@ function timeAgo(iso) {
 
 // ── Root component — routes to grid or player based on URL ───────────────────
 
+// Mirrors the column counts in Reels.module.css (.grid).
+function gridColumns() {
+  const w = typeof window === 'undefined' ? 1280 : window.innerWidth
+  if (w >= 2560) return 6
+  if (w >= 1920) return 5
+  if (w >= 1100) return 4
+  if (w > 640) return 3
+  return 2
+}
+
 export default function Reels() {
   const { id } = useParams()
   return id ? <ReelPlayer startId={id} /> : <ReelGrid />
@@ -69,6 +79,12 @@ function ReelGrid() {
   const [total,       setTotal]       = useState(0)
   const [page,        setPage]        = useState(1)
   const [hasMore,     setHasMore]     = useState(false)
+  const [gridCols, setGridCols] = useState(() => gridColumns())
+  useEffect(() => {
+    const onResize = () => setGridCols(gridColumns())
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
   const [loading,     setLoading]     = useState(true)
   const [loadFailed,  setLoadFailed]  = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -116,6 +132,15 @@ function ReelGrid() {
     setLoadingMore(true)
     load(tab, hashtag, next)
   }, [loadingMore, hasMore, page, tab, hashtag, load])
+
+  // With the spotlight tile (4 slots) the last row can end short. When nothing
+  // more will load, drop the stragglers so the grid ends flush.
+  const hasFeature = !hashtag && reels.length >= 5
+  const shownReels = (() => {
+    if (hasMore || !hasFeature) return reels
+    const extra = (reels.length + 3) % gridCols
+    return extra && reels.length - extra >= 4 ? reels.slice(0, reels.length - extra) : reels
+  })()
 
   // Infinite scroll — trigger loadMore when sentinel enters viewport
   useEffect(() => {
@@ -220,7 +245,7 @@ function ReelGrid() {
       ) : (
         <>
           <div className={styles.grid}>
-            {reels.map((reel, i) => (
+            {shownReels.map((reel, i) => (
               <ReelCard
                 key={reel._id}
                 reel={reel}
