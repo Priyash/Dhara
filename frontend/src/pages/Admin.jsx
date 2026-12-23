@@ -35,6 +35,7 @@ import {
 } from '../services/api'
 import ThumbnailVariantModal from '../components/ThumbnailVariantModal'
 import UsersTab from '../components/admin/UsersTab'
+import BusinessTab from '../components/admin/BusinessTab'
 import styles from './Admin.module.css'
 import { isValidDuration } from '../utils/duration'
 import { parseChapterText, formatChapterText } from '../utils/chapters'
@@ -468,6 +469,7 @@ const TABS = [
   { id: 'shelves',  label: 'Shelves',         icon: Layers       },
   { id: 'payments', label: 'Payments',        icon: CreditCard   },
   { id: 'users',    label: 'Users',           icon: Users        },
+  { id: 'business', label: 'Business',        icon: TrendingUp   },
   { id: 'creators', label: 'Creator Hub',     icon: UserCheck    },
   { id: 'revenue',  label: 'Creator Revenue', icon: IndianRupee  },
   { id: 'monitor',  label: 'Monitor',         icon: Activity     },
@@ -2416,6 +2418,7 @@ export default function Admin() {
             {activeTab === 'uploads'  && 'Upload and map video files'}
             {activeTab === 'payments' && 'Configure payment infrastructure'}
             {activeTab === 'users'    && 'Find a customer, check their payments, add or end access'}
+            {activeTab === 'business' && 'Revenue, growth and engagement at a glance'}
             {activeTab === 'creators' && 'Review creator applications, content submissions and reels'}
             {activeTab === 'revenue'  && 'Calculate monthly earnings and process creator payouts'}
           </p>
@@ -3989,6 +3992,7 @@ export default function Admin() {
 
       {/* ── CREATOR HUB TAB ──────────────────────────────────────────────── */}
       {activeTab === 'users' && adminAllowed && <UsersTab showToast={showToast} />}
+      {activeTab === 'business' && adminAllowed && <BusinessTab showToast={showToast} />}
 
       {activeTab === 'creators' && (
         <div className={styles.paymentsPanel}>

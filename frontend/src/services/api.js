@@ -939,3 +939,7 @@ export async function rejectAdminReel(id, reason) {
 export async function deleteAdminReel(id) {
   return request(`/api/admin/reels/${id}`, { method: 'DELETE' })
 }
+
+export async function getBusinessMetrics() {
+  return request('/api/admin/business-metrics')
+}

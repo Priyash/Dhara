@@ -28,6 +28,7 @@ import { CreatorPayout } from '../models/CreatorPayout.js'
 import { ViewRateConfig } from '../models/ViewRateConfig.js'
 import { CurrencyConfig } from '../models/CurrencyConfig.js'
 import { ViewEvent } from '../models/ViewEvent.js'
+import { computeBusinessMetrics } from '../services/businessMetrics.js'
 import { SearchLog } from '../models/SearchLog.js'
 import { Reel, REEL_MAX_DURATION_SECS } from '../models/Reel.js'
 import { SUPPORTED_PROVIDERS, getProviderStatus, getPayoutProviderStatus } from '../providers/index.js'
@@ -1092,6 +1093,13 @@ router.get('/transactions', async (req, res, next) => {
  * Aggregated revenue stats: total, monthly breakdown, plan breakdown,
  * subscriber counts by status.
  */
+// Investor-facing KPIs, computed from data we already collect.
+router.get('/business-metrics', async (_req, res, next) => {
+  try {
+    res.json(await computeBusinessMetrics())
+  } catch (err) { next(err) }
+})
+
 router.get('/revenue', async (req, res, next) => {
   try {
     const twelveMonthsAgo = new Date(Date.now() - 365 * 86_400_000)
