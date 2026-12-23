@@ -436,6 +436,10 @@
   .genreRow    { padding: 10px 20px; }
   .controlRow  { padding: 8px 16px; gap: 8px; }
   .accessLabel { display: none; }
+  /* Filters scroll inside the bar instead of widening the whole page. */
+  .controlLeft { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .controlLeft::-webkit-scrollbar { display: none; }
+  .controlLeft > * { flex-shrink: 0; }
   .gridWrap    { padding: 20px 16px 48px; }
   .grid        { gap: 8px; }
   .emptyState  { padding: 60px 16px; }
@@ -443,7 +447,7 @@
 }
 
 @media (max-width: 480px) {
-  .grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 }
 
 @media (max-width: 360px) {

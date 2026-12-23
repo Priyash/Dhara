@@ -13,6 +13,7 @@ import ScreenTransition from './components/ScreenTransition'
 import VerifyEmailModal from './components/VerifyEmailModal'
 import ReelUploadsToast from './components/ReelUploadsToast'
 import styles from './App.module.css'
+import { reportClientError } from './services/reportError'
 
 // Lazy-loaded routes — not part of the initial bundle.
 // Home and Browse are loaded eagerly since every user visits them.
@@ -36,6 +37,7 @@ class ErrorBoundary extends Component {
 
   componentDidCatch(error, info) {
     console.error('[ErrorBoundary]', error, info.componentStack)
+    reportClientError('boundary', error, { componentStack: info.componentStack })
   }
 
   componentDidUpdate(prevProps) {

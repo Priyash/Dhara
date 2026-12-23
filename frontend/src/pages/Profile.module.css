@@ -318,9 +318,13 @@
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(160px, 100%), 1fr));
   gap: 18px;
 }
+/* Poster cards carry a fixed width for carousels; in this grid they fill the
+   cell, otherwise they push the page wider than a phone screen. */
+.grid > * { width: 100% !important; min-width: 0; }
+@media (max-width: 520px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } }
 
 .empty {
   color: var(--color-text-muted);

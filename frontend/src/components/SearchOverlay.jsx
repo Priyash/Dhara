@@ -278,7 +278,7 @@ export default function SearchOverlay() {
                     >
                       <div className={styles.resultPoster} style={{ background: item.palette }}>
                         {item.posterUrl
-                          ? <img src={item.posterUrl} alt={item.title} className={styles.resultPosterImg} />
+                          ? <img src={item.posterUrl} alt={item.title} className={styles.resultPosterImg} loading="lazy" decoding="async" />
                           : <Search size={14} className={styles.resultPosterFallback} />
                         }
                       </div>
@@ -373,7 +373,7 @@ export default function SearchOverlay() {
                     >
                       <div className={styles.resultPoster} style={{ background: item.palette }}>
                         {item.posterUrl
-                          ? <img src={item.posterUrl} alt={item.title} className={styles.resultPosterImg} />
+                          ? <img src={item.posterUrl} alt={item.title} className={styles.resultPosterImg} loading="lazy" decoding="async" />
                           : <Play size={14} className={styles.resultPosterFallback} />
                         }
                       </div>
