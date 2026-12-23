@@ -62,7 +62,16 @@ async function request(path, options = {}) {
     ...(await authHeaders()),
     ...options.headers,
   }
-  const res = await fetch(`${BASE_URL}${path}`, { ...options, headers })
+  let res
+  try {
+    res = await fetch(`${BASE_URL}${path}`, { ...options, headers })
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err   // callers cancel on purpose and check for this
+    // fetch rejects with a bare "Failed to fetch" when offline or the server is down
+    const friendly = new Error('Could not reach the server. Check your connection and try again.')
+    friendly.network = true
+    throw friendly
+  }
   let data = null
   try {
     data = await res.json()
@@ -81,7 +90,9 @@ async function request(path, options = {}) {
         window.location.assign('/')
       }
     }
-    throw new Error(data?.error || `HTTP ${res.status}`)
+    const failure = new Error(data?.error || `HTTP ${res.status}`)
+    failure.status = res.status
+    throw failure
   }
   return data
 }

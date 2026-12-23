@@ -651,3 +651,17 @@ describe('shown-variant attribution memory', () => {
     expect(api.getShownVariant('c2')).toBeNull()
   })
 })
+
+describe('request — failure shape', () => {
+  it('attaches the HTTP status to thrown errors', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({ ok: false, status: 402, json: async () => ({ error: 'nope' }) })
+    const err = await api.getMe().catch((e) => e)
+    expect(err.status).toBe(402)
+  })
+  it('turns a network failure into a plain message', async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'))
+    const err = await api.getMe().catch((e) => e)
+    expect(err.message).toMatch(/Could not reach the server/)
+    expect(err.network).toBe(true)
+  })
+})

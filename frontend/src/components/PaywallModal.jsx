@@ -17,6 +17,34 @@ function loadRazorpayScript() {
   })
 }
 
+// Confirming a payment is safe to repeat (the server treats it as idempotent), so a
+// dropped connection or a 5xx right after the customer paid is retried quietly.
+// A 4xx (bad signature, wrong plan) won't improve on retry, so that stops at once.
+async function confirmWithRetry(fn, tries = 4) {
+  let lastErr
+  for (let i = 0; i < tries; i++) {
+    try { return await fn() } catch (err) {
+      lastErr = err
+      if (err?.status >= 400 && err?.status < 500) break
+      if (i < tries - 1) await new Promise((r) => setTimeout(r, 1500 * (i + 1)))
+    }
+  }
+  throw lastErr
+}
+
+// The customer has been charged but we couldn't confirm it. Say so plainly — a
+// generic error here is what makes people pay a second time.
+function paidButUnconfirmed(err, paymentId) {
+  if (err?.status >= 400 && err?.status < 500) return err   // genuine rejection: show the server's reason
+  const e = new Error(
+    `Your payment went through${paymentId ? ` (ref ${paymentId})` : ''}, but we couldn't confirm it just yet. ` +
+    `Please don't pay again — your plan will switch on automatically within a few minutes. ` +
+    `If it hasn't, reload the page or contact support with this reference.`
+  )
+  e.paidUnconfirmed = true
+  return e
+}
+
 // Payment stage machine: idle → loading → checkout → verifying → success | error
 const STAGE = {
   IDLE:      'idle',
@@ -48,6 +76,7 @@ export default function PaywallModal() {
   const [selected, setSelected] = useState(defaultPlan)
   const [stage, setStage]       = useState(STAGE.IDLE)
   const [errorMsg, setErrorMsg] = useState('')
+  const [awaitingConfirm, setAwaitingConfirm] = useState(false)
 
   // Pre-load Razorpay script the moment the modal mounts
   useEffect(() => { loadRazorpayScript() }, [])
@@ -115,18 +144,18 @@ export default function PaywallModal() {
               handler: async (response) => {
                 try {
                   setStage(STAGE.VERIFYING)
-                  await verifySubscription({
+                  await confirmWithRetry(() => verifySubscription({
                     razorpay_payment_id:      response.razorpay_payment_id,
                     razorpay_subscription_id: response.razorpay_subscription_id,
                     razorpay_signature:       response.razorpay_signature,
                     plan:                     selected,
-                  })
+                  }))
                   await refreshProfile()
                   setStage(STAGE.SUCCESS)
                   setTimeout(() => setShowPaywall(false), 1800)
                   resolve()
                 } catch (err) {
-                  reject(err)
+                  reject(paidButUnconfirmed(err, response.razorpay_payment_id))
                 }
               },
             })
@@ -156,18 +185,18 @@ export default function PaywallModal() {
             handler: async (response) => {
               try {
                 setStage(STAGE.VERIFYING)
-                await verifyPayment({
+                await confirmWithRetry(() => verifyPayment({
                   razorpay_order_id:   response.razorpay_order_id,
                   razorpay_payment_id: response.razorpay_payment_id,
                   razorpay_signature:  response.razorpay_signature,
                   plan:                selected,
-                })
+                }))
                 await refreshProfile()
                 setStage(STAGE.SUCCESS)
                 setTimeout(() => setShowPaywall(false), 1800)
                 resolve()
               } catch (err) {
-                reject(err)
+                reject(paidButUnconfirmed(err, response.razorpay_payment_id))
               }
             },
           })
@@ -181,6 +210,13 @@ export default function PaywallModal() {
       } else {
         setErrorMsg(err.message || 'Something went wrong. Please try again.')
         setStage(STAGE.ERROR)
+        if (err.paidUnconfirmed) {
+          // Block a second payment; the server webhook should activate the plan shortly,
+          // so look again a couple of times.
+          setAwaitingConfirm(true)
+          setTimeout(() => { refreshProfile().catch(() => {}) }, 8000)
+          setTimeout(() => { refreshProfile().catch(() => {}) }, 30000)
+        }
       }
     }
   }, [selected, refreshProfile, setShowPaywall])
@@ -372,12 +408,15 @@ export default function PaywallModal() {
             <button
               className={`${styles.cta} ${busy || isSamePlan ? styles.ctaBusy : ''} ${stage === STAGE.ERROR ? styles.ctaError : ''}`}
               onClick={handleSubscribe}
-              disabled={busy || isSamePlan}
+              disabled={busy || isSamePlan || awaitingConfirm}
             >
               {busy && <Loader size={15} className={styles.spinner} />}
               {ctaLabel}
             </button>
             <p className={styles.fine}>Cancel anytime · Secured payment · No hidden charges</p>
+            <p className={styles.fine}>
+              By paying you agree to our <a href="/info/terms" target="_blank" rel="noreferrer">Terms</a> and <a href="/info/refunds" target="_blank" rel="noreferrer">Refund policy</a>.
+            </p>
           </div>
         )}
       </div>

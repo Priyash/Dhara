@@ -4465,7 +4465,7 @@ export default function Admin() {
                 <div style={{ display: 'flex', gap: 8, marginTop: 16, justifyContent: 'flex-end' }}>
                   <button className={styles.ghostBtn} onClick={() => setReelRejectModal(null)}>Cancel</button>
                   <button className={styles.dangerBtn} disabled={!reelRejectReason.trim() || reelBusy}
-                    onClick={async () => { setReelBusy(true); try { await rejectAdminReel(reelRejectModal._id, reelRejectReason.trim()); setReelRejectModal(null); loadAdminReels() } catch(e) { alert(e?.message) } setReelBusy(false) }}>
+                    onClick={async () => { setReelBusy(true); try { await rejectAdminReel(reelRejectModal._id, reelRejectReason.trim()); setReelRejectModal(null); loadAdminReels() } catch(e) { showToast({ type:'error', message: e?.message || 'Could not reject the reel' }) } setReelBusy(false) }}>
                     <XCircle size={13} /> Confirm Reject
                   </button>
                 </div>
@@ -4921,7 +4921,7 @@ export default function Admin() {
                     await rejectAdminReel(reelRejectModal._id, reelRejectReason.trim())
                     setReelRejectModal(null)
                     loadAdminReels()
-                  } catch (e) { alert(e?.message || 'Failed') }
+                  } catch (e) { showToast({ type:'error', message: e?.message || 'Failed' }) }
                   setReelBusy(false)
                 }}
               >

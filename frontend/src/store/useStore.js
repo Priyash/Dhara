@@ -233,13 +233,15 @@ export const useStore = create((set, get) => ({
     }
   },
 
-  sendPasswordReset: async () => {
-    const email = auth.currentUser?.email || get().user?.email
+  // With an address (the sign-in screen's "Forgot password?") it works for logged-out
+  // visitors; without one it resets the signed-in account's own password.
+  sendPasswordReset: async (emailArg) => {
+    const email = (emailArg || '').trim() || auth.currentUser?.email || get().user?.email
     if (!email) throw new Error('No email found for this account')
 
     // Prefer provider data from the signed-in user; fetchSignInMethodsForEmail can
     // return ambiguous results under stricter Firebase anti-enumeration settings.
-    const providerIds = auth.currentUser?.providerData?.map((p) => p.providerId).filter(Boolean) || []
+    const providerIds = emailArg ? [] : (auth.currentUser?.providerData?.map((p) => p.providerId).filter(Boolean) || [])
     if (providerIds.length > 0 && !providerIds.includes('password')) {
       throw new Error('This account is not using email/password sign-in.')
     }
@@ -251,6 +253,12 @@ export const useStore = create((set, get) => ({
       })
     } catch (err) {
       const code = err?.code || ''
+      if (code === 'auth/invalid-email') {
+        throw new Error('Please enter a valid email address.')
+      }
+      if (code === 'auth/user-not-found') {
+        return email   // don't reveal whether an account exists
+      }
       if (code === 'auth/too-many-requests') {
         throw new Error('Too many reset attempts. Please wait a few minutes and try again.')
       }

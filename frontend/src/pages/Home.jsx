@@ -1,5 +1,5 @@
 import { useState, useEffect, Component } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, Link } from 'react-router-dom'
 
 // Granular row-level error boundary — isolates a single shelf crash so the rest
 // of the home page stays visible instead of the entire page going blank.
@@ -291,8 +291,8 @@ export default function Home() {
       <footer className={styles.footer}>
         <span className={styles.footerLogo}>ধারা</span>
         <div className={styles.footerLinks}>
-          {['About', 'Terms', 'Privacy', 'Help', 'Careers'].map((l) => (
-            <a key={l} href="#" className={styles.footerLink}>{l}</a>
+          {[['About', 'about'], ['Terms', 'terms'], ['Privacy', 'privacy'], ['Refunds', 'refunds'], ['Help', 'help']].map(([label, slug]) => (
+            <Link key={slug} to={`/info/${slug}`} className={styles.footerLink}>{label}</Link>
           ))}
         </div>
         <span className={styles.copyright}>© {new Date().getFullYear()} Dhara Streaming</span>

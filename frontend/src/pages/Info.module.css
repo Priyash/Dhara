@@ -1,0 +1,11 @@
+.page { min-height: 100vh; padding: 110px 20px 80px; display: flex; justify-content: center; }
+.card { width: 100%; max-width: 720px; }
+.title { font-family: 'Playfair Display', Georgia, serif; font-size: clamp(28px, 5vw, 40px); margin: 0 0 12px; color: #fff; }
+.intro { color: rgba(255,255,255,0.7); font-size: 16px; line-height: 1.6; margin: 0 0 28px; }
+.draft { display: inline-block; margin: 0 0 16px; padding: 6px 12px; border-radius: 8px; font-size: 13px; background: rgba(251,191,36,0.12); border: 1px solid rgba(251,191,36,0.35); color: #fcd34d; }
+.section { padding: 18px 0; border-top: 1px solid rgba(255,255,255,0.08); }
+.section h2 { margin: 0 0 8px; font-size: 17px; color: #fff; }
+.section p { margin: 0; color: rgba(255,255,255,0.72); line-height: 1.65; font-size: 15px; }
+.more { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 28px; padding-top: 20px; border-top: 1px solid rgba(255,255,255,0.08); }
+.more a { color: #a78bfa; font-size: 14px; text-decoration: none; }
+.more a:hover, .more a:focus-visible { text-decoration: underline; color: #c4b5fd; }

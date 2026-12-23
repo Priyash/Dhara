@@ -22,6 +22,7 @@ const Profile       = lazy(() => import('./pages/Profile'))
 const Admin         = lazy(() => import('./pages/Admin'))
 const CreatorStudio = lazy(() => import('./pages/CreatorStudio'))
 const Reels         = lazy(() => import('./pages/Reels'))
+const Info          = lazy(() => import('./pages/Info'))
 
 class ErrorBoundary extends Component {
   constructor(props) {
@@ -91,6 +92,7 @@ function AnimatedRoutes() {
           <Route path="/creator-studio"  element={<CreatorStudio />} />
           <Route path="/reels"           element={<Reels />} />
           <Route path="/reels/:id"       element={<Reels />} />
+          <Route path="/info/:slug"      element={<Info />} />
           <Route path="*"                element={<NotFound />} />
           </Routes>
         </Suspense>

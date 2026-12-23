@@ -58,6 +58,8 @@ export default function SearchOverlay() {
   const inputRef        = useRef(null)
   const resultRefs      = useRef([])   // indexed by allNavigable position
   const debounceRef     = useRef(null)
+  const searchSeqRef    = useRef(0)
+  const [searchError, setSearchError] = useState(false)
   // Mutable refs so the mount-only keyboard listener always reads current values
   const focusedIndexRef = useRef(-1)
   const allNavigableRef = useRef([])
@@ -152,21 +154,20 @@ export default function SearchOverlay() {
   // Debounced search
   useEffect(() => {
     clearTimeout(debounceRef.current)
-    if (query.length < 2) { setResults([]); setReelResults([]); setLoading(false); return }
+    if (query.length < 2) { searchSeqRef.current += 1; setResults([]); setReelResults([]); setSearchError(false); setLoading(false); return }
     setLoading(true)
     debounceRef.current = setTimeout(async () => {
-      try {
-        const [content, reels] = await Promise.all([
-          searchContent(query),
-          isLoggedIn ? searchReels(query) : [],
-        ])
-        setResults(content)
-        setReelResults(reels)
-      } catch {
-        setResults([]); setReelResults([])
-      } finally {
-        setLoading(false)
-      }
+      const seq = ++searchSeqRef.current
+      // allSettled: a failing reel search must not hide the movie results (or vice versa)
+      const [content, reels] = await Promise.allSettled([
+        searchContent(query),
+        isLoggedIn ? searchReels(query) : Promise.resolve([]),
+      ])
+      if (seq !== searchSeqRef.current) return   // a newer search has started; drop this answer
+      setResults(content.status === 'fulfilled' ? content.value : [])
+      setReelResults(reels.status === 'fulfilled' ? reels.value : [])
+      setSearchError(content.status === 'rejected' && reels.status === 'rejected')
+      setLoading(false)
     }, 280)
     return () => clearTimeout(debounceRef.current)
   }, [query, isLoggedIn])
@@ -236,7 +237,14 @@ export default function SearchOverlay() {
         </div>
 
         {/* ── Empty state ── */}
-        {showEmpty && (
+        {showEmpty && searchError && (
+          <div className={styles.emptyState} role="alert">
+            <Search size={32} className={styles.emptyIcon} />
+            <p className={styles.emptyTitle}>Search isn't working right now</p>
+            <p className={styles.emptySub}>Check your connection and try again.</p>
+          </div>
+        )}
+        {showEmpty && !searchError && (
           <div className={styles.emptyState}>
             <Search size={32} className={styles.emptyIcon} />
             <p className={styles.emptyTitle}>No results for "{query}"</p>
