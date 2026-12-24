@@ -5,6 +5,7 @@ import PosterCard from '../components/PosterCard'
 import { fetchContent, fetchContentGenres } from '../services/api'
 import { useStore } from '../store/useStore'
 import styles from './Browse.module.css'
+import useDocumentTitle from '../hooks/useDocumentTitle'
 
 const PAGE_SIZE   = 24
 const FILTERS     = ['All', 'Free', 'Premium', 'New']
@@ -19,6 +20,8 @@ const SECTION_META = {
   All:            { label: 'Browse All',    eyebrow: 'Dhara Streaming',       Icon: LayoutGrid, accent: '#db2777' },
 }
 
+const TYPE_TITLES = { Film: 'Movies', Series: 'Series', 'Serial Drama': 'ধারাবাহিক', Documentary: 'Originals', Live: 'Live' }
+
 export default function Browse() {
   const navigate        = useNavigate()
   const [searchParams]  = useSearchParams()
@@ -27,6 +30,7 @@ export default function Browse() {
   // ── Filter state ─────────────────────────────────────────────────────────
   // Start from the URL so a deep link fetches once, not twice
   const [activeType,   setActiveType]   = useState(() => (VALID_TYPES.includes(searchParams.get('type')) ? searchParams.get('type') : 'All'))
+  useDocumentTitle(TYPE_TITLES[activeType] || 'Browse')
   const [activeFilter, setActiveFilter] = useState(() => (FILTERS.includes(searchParams.get('filter')) ? searchParams.get('filter') : 'All'))
   const [activeGenre,  setActiveGenre]  = useState('All')
   const [sortBy,       setSortBy]       = useState('rating')

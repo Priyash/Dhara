@@ -1,5 +1,5 @@
 import { useRef, useEffect } from 'react'
-import { useNavigate, useLocation } from 'react-router-dom'
+import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { Search, Crown, Clapperboard } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { useScrolled } from '../hooks/useScrolled'
@@ -70,26 +70,22 @@ export default function Navbar() {
       aria-label="Main navigation"
     >
       {/* Logo */}
-      <button
-        className={styles.logo}
-        aria-label="Dhara home"
-        onClick={() => navigate('/')}
-      >
+      <Link className={styles.logo} aria-label="Dhara home" to="/">
         ধারা
-      </button>
+      </Link>
 
       {/* Nav links */}
       <ul ref={linksRef} className={styles.links} role="list">
         {NAV_LINKS.map((link) => (
           <li key={link}>
-            <button
+            <Link
               className={`${styles.link} ${activeLink === link ? styles.linkActive : ''}`}
               data-navactive={activeLink === link || undefined}
               aria-current={activeLink === link ? 'page' : undefined}
-              onClick={() => navigate(NAV_ROUTES[link] || '/')}
+              to={NAV_ROUTES[link] || '/'}
             >
               {link}
-            </button>
+            </Link>
           </li>
         ))}
       </ul>

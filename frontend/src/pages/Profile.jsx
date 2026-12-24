@@ -23,6 +23,7 @@ import { fetchWatchlistItems, applyAsCreator, getPaymentHistory, cancelSubscript
 import PosterCard from '../components/PosterCard'
 import VerifiedBadge from '../components/VerifiedBadge'
 import styles from './Profile.module.css'
+import useDocumentTitle from '../hooks/useDocumentTitle'
 
 function formatJoinDate(user) {
   const raw = user?.createdAt || user?.updatedAt
@@ -56,6 +57,7 @@ function formatLastLogin(user) {
 
 export default function Profile() {
   const navigate = useNavigate()
+  useDocumentTitle('My profile')
   const {
     isLoggedIn,
     authLoading,

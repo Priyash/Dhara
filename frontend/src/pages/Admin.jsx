@@ -39,6 +39,7 @@ import BusinessTab from '../components/admin/BusinessTab'
 import styles from './Admin.module.css'
 import { isValidDuration } from '../utils/duration'
 import { parseChapterText, formatChapterText } from '../utils/chapters'
+import useDocumentTitle from '../hooks/useDocumentTitle'
 
 // ── Monitor dashboard — SVG chart components ─────────────────────────────────
 
@@ -697,9 +698,11 @@ function ActiveUploadsPanel({ onCancel, onRetry, onDismiss }) {
 }
 
 export default function Admin() {
+  useDocumentTitle('Admin Studio')
   const authLoading       = useStore((s) => s.authLoading)
   const isLoggedIn        = useStore((s) => s.isLoggedIn)
   const isAdmin           = useStore((s) => s.isAdmin)
+  const openAuth          = useStore((s) => s.openAuth)
   const navigate          = useNavigate()
   const addActiveUpload   = useStore((s) => s.addActiveUpload)
   const patchActiveUpload = useStore((s) => s.patchActiveUpload)
@@ -1218,9 +1221,9 @@ export default function Admin() {
   // This avoids the round-trip to getAdminSession() for non-admin users.
   useEffect(() => {
     if (authLoading) return
-    if (!isLoggedIn) { navigate('/', { replace: true }); return }
+    if (!isLoggedIn) { openAuth('signin', '/admin'); navigate('/', { replace: true }); return }
     if (!isAdmin)    { navigate('/', { replace: true }); return }
-  }, [authLoading, isLoggedIn, isAdmin, navigate])
+  }, [authLoading, isLoggedIn, isAdmin, navigate, openAuth])
 
   useEffect(() => {
     if (authLoading) return

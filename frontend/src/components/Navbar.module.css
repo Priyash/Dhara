@@ -29,6 +29,8 @@
 }
 
 .logo {
+  display: inline-block;
+  text-decoration: none;
   font-family: var(--font-display);
   font-size: 26px;
   font-weight: 900;
@@ -57,6 +59,8 @@
 }
 
 .link {
+  display: inline-block;
+  text-decoration: none;
   background: none;
   border: none;
   color: var(--color-text-muted);

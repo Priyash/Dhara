@@ -14,6 +14,7 @@ import {
 } from '../services/api'
 import VerifiedBadge from '../components/VerifiedBadge'
 import styles from './Reels.module.css'
+import useDocumentTitle from '../hooks/useDocumentTitle'
 
 const VIEW_THRESHOLD = 5
 
@@ -64,6 +65,7 @@ function gridColumns() {
 
 export default function Reels() {
   const { id } = useParams()
+  useDocumentTitle('Reels')
   return id ? <ReelPlayer startId={id} /> : <ReelGrid />
 }
 
@@ -163,7 +165,7 @@ function ReelGrid() {
   }
 
   return (
-    <div className={styles.gridRoot}>
+    <main className={styles.gridRoot}>
 
       {/* ── Header ── */}
       <header className={styles.gridHeader}>
@@ -265,7 +267,7 @@ function ReelGrid() {
         </>
       )}
 
-    </div>
+    </main>
   )
 }
 
