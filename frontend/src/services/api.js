@@ -86,8 +86,10 @@ async function request(path, options = {}) {
       try {
         await firebaseSignOut(auth)
       } catch { /* no-op */ }
-      if (typeof window !== 'undefined' && window.location.pathname !== '/') {
-        window.location.assign('/')
+      try { sessionStorage.setItem('dhara:session-expired', '1') } catch { /* private mode */ }
+      if (typeof window !== 'undefined') {
+        if (window.location.pathname !== '/') window.location.assign('/')
+        else window.dispatchEvent(new Event('dhara:session-expired'))
       }
     }
     const failure = new Error(data?.error || `HTTP ${res.status}`)

@@ -40,6 +40,7 @@ export const useStore = create((set, get) => ({
   showAuth: false,
   authMode: 'signin',        // 'signin' | 'signup'
   authRedirectPath: null,    // where to navigate after successful sign-in/sign-up
+  authNotice: '',            // one-line explanation shown atop the auth modal (e.g. session expired)
   selectedItem: null,
   muted: true,
   transitionActive: false,
@@ -350,7 +351,8 @@ export const useStore = create((set, get) => ({
   // (e.g. `/watch/${id}`) when the user was trying to do something specific.
   // Omit for generic sign-in (Navbar button, Reels likes) — defaults to staying put.
   openAuth:    (mode = 'signin', redirectPath = null) => set({ showAuth: true, authMode: mode, authRedirectPath: redirectPath }),
-  closeAuth:   () => set({ showAuth: false, authRedirectPath: null }),
+  closeAuth:   () => set({ showAuth: false, authRedirectPath: null, authNotice: '' }),
+  openSessionExpired: () => set({ showAuth: true, authMode: 'signin', authRedirectPath: null, authNotice: 'Your session expired. Please sign in again.' }),
   setAuthMode: (mode) => set({ authMode: mode }),
 
   openPaywall: () => {

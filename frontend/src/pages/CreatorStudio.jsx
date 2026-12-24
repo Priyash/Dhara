@@ -718,6 +718,7 @@ export default function CreatorStudio() {
 
   const [loading, setLoading]           = useState(true)
   const [dashData, setDashData]         = useState(null)
+  const [listError, setListError]       = useState('')
   const [submissions, setSubmissions]   = useState([])
   const [artworkItem, setArtworkItem]   = useState(null)   // content whose artwork A/B modal is open
   const [filterTab, setFilterTab]       = useState('all')
@@ -774,6 +775,7 @@ export default function CreatorStudio() {
 
   const loadSubmissions = useCallback(async (status = 'all') => {
     setListLoading(true)
+    setListError('')
     try {
       const params = status !== 'all' ? { status } : {}
       const data = await listCreatorContent(params)
@@ -781,7 +783,7 @@ export default function CreatorStudio() {
       setSubmissions(Array.isArray(data) ? data : (data.items ?? []))
     } catch (err) {
       // keep the previous list on a failed refresh instead of showing a false "nothing yet"
-      showToast({ type: 'error', message: err?.message || 'Could not load your submissions.' })
+      setListError(err?.message || 'Could not load your submissions.')
     } finally {
       setListLoading(false)
     }
@@ -1024,15 +1026,15 @@ export default function CreatorStudio() {
             {bio && <p className={styles.heroBio}>{bio}</p>}
             <div className={styles.heroStats}>
               <span className={styles.heroStat}>
-                <strong>{stats.total}</strong> Total
+                <strong>{dashData ? stats.total : "–"}</strong> Total
               </span>
               <span className={styles.heroStatDivider} />
               <span className={`${styles.heroStat} ${styles.heroStatApproved}`}>
-                <strong>{stats.approved}</strong> Live
+                <strong>{dashData ? stats.approved : "–"}</strong> Live
               </span>
               <span className={styles.heroStatDivider} />
               <span className={`${styles.heroStat} ${styles.heroStatPending}`}>
-                <strong>{stats.pending}</strong> In Review
+                <strong>{dashData ? stats.pending : "–"}</strong> In Review
               </span>
               {stats.rejected > 0 && (
                 <>
@@ -1997,6 +1999,17 @@ export default function CreatorStudio() {
         {listLoading ? (
           <div className={styles.loadingState} style={{ padding: '48px 0' }}>
             <p>Loading submissions…</p>
+          </div>
+        ) : listError && submissions.length === 0 ? (
+          <div className={styles.emptyState} role="alert">
+            <div className={styles.emptyIcon}>
+              <XCircle size={32} />
+            </div>
+            <h3 className={styles.emptyTitle}>Couldn’t load your submissions</h3>
+            <p className={styles.emptyDesc}>{listError}</p>
+            <button className={styles.newBtn} onClick={() => { loadDash(); loadSubmissions(filterTab) }}>
+              Try again
+            </button>
           </div>
         ) : submissions.length === 0 ? (
           <div className={styles.emptyState}>

@@ -52,7 +52,7 @@ export default function Watch() {
   const [activeEp,         setActiveEp]         = useState(0)  // index into current season's episodes[]
   const [, setStreamTier]                        = useState(null)
   const [loading,          setLoading]          = useState(true)
-  const [contentError,     setContentError]     = useState(null)   // null | 'notfound' | 'offline'
+  const [contentError,     setContentError]     = useState(null)   // null | 'notfound' | 'offline' | 'error'
   const [streamError,      setStreamError]      = useState(null)   // null | { kind, message }
   const [related,        setRelated]       = useState([])
   const [loadAttempt,    setLoadAttempt]   = useState(0)
@@ -118,7 +118,7 @@ export default function Watch() {
           })
           .catch(() => {})
       })
-      .catch((err) => setContentError(err instanceof TypeError || err?.network || !navigator.onLine ? 'offline' : 'notfound'))
+      .catch((err) => setContentError(err instanceof TypeError || err?.network || !navigator.onLine ? 'offline' : (err?.status >= 500 ? 'error' : 'notfound')))
       .finally(() => setLoading(false))
   }, [id, loadAttempt])
 

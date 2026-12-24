@@ -14,6 +14,7 @@ import VerifyEmailModal from './components/VerifyEmailModal'
 import ReelUploadsToast from './components/ReelUploadsToast'
 import styles from './App.module.css'
 import { reportClientError } from './services/reportError'
+import useDialogLabels from './hooks/useDialogLabels'
 
 // Lazy-loaded routes — not part of the initial bundle.
 // Home and Browse are loaded eagerly since every user visits them.
@@ -90,9 +91,28 @@ function useScrollToTopOnNavigate() {
   }, [pathname, navType])
 }
 
+// After a 401 the API layer signs the user out (and reloads to Home when
+// elsewhere). Tell them why, instead of silently dropping them on a signed-out page.
+function useSessionExpiredNotice() {
+  const openSessionExpired = useStore((s) => s.openSessionExpired)
+  useEffect(() => {
+    const show = () => {
+      try { sessionStorage.removeItem('dhara:session-expired') } catch { /* private mode */ }
+      openSessionExpired()
+    }
+    let flagged = false
+    try { flagged = sessionStorage.getItem('dhara:session-expired') === '1' } catch { /* private mode */ }
+    if (flagged) show()
+    window.addEventListener('dhara:session-expired', show)
+    return () => window.removeEventListener('dhara:session-expired', show)
+  }, [openSessionExpired])
+}
+
 function AnimatedRoutes() {
   const location = useLocation()
+  useDialogLabels()
   useScrollToTopOnNavigate()
+  useSessionExpiredNotice()
   return (
     <ErrorBoundary resetKey={location.pathname}>
       <div key={location.key} className={styles.routePane}>
