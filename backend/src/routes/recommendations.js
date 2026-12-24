@@ -510,7 +510,10 @@ router.get('/shelves', optionalAuth, async (req, res, next) => {
         ? `shelves:session:${sessionId.slice(0, 40)}`
         : 'shelves:anon'
 
-    const cacheControl = isAuthed ? 'private, max-age=60' : 'public, max-age=60'
+    // Rows built from a session id are personal too. They must not be stored by
+    // a shared cache keyed on the URL alone, or one visitor's rows reach another.
+    const personalised = isAuthed || Boolean(sessionId)
+    const cacheControl = personalised ? 'private, max-age=60' : 'public, max-age=60'
 
     // Serve from cache if available
     const hit = await cache.get(cacheKey)

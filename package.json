@@ -6,6 +6,8 @@
     "install:all": "npm install --prefix backend && npm install --prefix frontend",
     "lint":        "npm run lint --prefix frontend",
     "test":        "npm test --prefix backend && npm test --prefix frontend",
-    "seed":        "node backend/scripts/seedContent.js"
+    "seed":        "node backend/scripts/seedContent.js",
+    "seed:demo":   "node backend/scripts/seedDemo.js",
+    "seed:demo:remove": "node backend/scripts/seedDemo.js --remove"
   }
 }

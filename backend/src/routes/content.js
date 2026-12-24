@@ -14,7 +14,7 @@ import { requireAuth, requireSubscription } from '../middleware/auth.js'
 import { withCache } from '../config/cache.js'
 import { getPlanLimits, getPlanTier } from '../config/planLimits.js'
 import { signedHlsUrl, signedFileUrl } from '../services/bunnyToken.js'
-import { isReplaceableSessionId, buildEpisodeThumbs, progressForContent } from './content.helpers.js'
+import { isReplaceableSessionId, holdsStreamSlot, buildEpisodeThumbs, progressForContent } from './content.helpers.js'
 
 const viewRateLimit = rateLimit({
   windowMs:        60 * 60 * 1000,
@@ -514,6 +514,22 @@ router.get('/:id/stream', requireAuth, streamRateLimit, async (req, res, next) =
       const sessionId = randomUUID()
       await ActiveStream.create({ userId: req.user._id, sessionId, contentId: item._id.toString() })
 
+      // The count above and this insert are not atomic: two requests arriving
+      // together can both pass it. Re-check by age and let only the oldest
+      // `maxStreams` sessions keep their slot.
+      const oldest = await ActiveStream.find({
+        userId:          req.user._id,
+        lastHeartbeatAt: { $gt: new Date(Date.now() - 90_000) },
+      }).sort({ _id: 1 }).limit(limits.maxStreams).select('sessionId').lean()
+      if (!holdsStreamSlot(oldest, sessionId)) {
+        await ActiveStream.deleteOne({ sessionId, userId: req.user._id })
+        return res.status(429).json({
+          error:      `Your plan allows ${limits.maxStreams} concurrent stream${limits.maxStreams > 1 ? 's' : ''}. Please stop another stream first, or upgrade your plan.`,
+          code:       'TOO_MANY_STREAMS',
+          maxStreams: limits.maxStreams,
+        })
+      }
+
       return res.json({
         hlsUrl:           buildHlsUrl(videoId, { requireSigned: true }),
         mp4Url:           buildMp4Url(videoId, true, limits.maxQualityHeight),
@@ -546,12 +562,18 @@ router.get('/:id/stream', requireAuth, streamRateLimit, async (req, res, next) =
  */
 router.post('/heartbeat', requireAuth, async (req, res, next) => {
   try {
-    const { sessionId } = req.body
-    if (!sessionId) return res.status(400).json({ error: 'sessionId required' })
-    await ActiveStream.findOneAndUpdate(
+    const { sessionId } = req.body || {}
+    if (!isReplaceableSessionId(sessionId)) return res.status(400).json({ error: 'sessionId required' })
+    const session = await ActiveStream.findOneAndUpdate(
       { sessionId, userId: req.user._id },
       { $set: { lastHeartbeatAt: new Date() } }
     )
+    // The slot was released (device slept past the 2-minute TTL, or it was
+    // replaced). Say so: otherwise the player keeps streaming uncounted while
+    // another device takes the freed slot.
+    if (!session) {
+      return res.status(410).json({ error: 'Stream session expired', code: 'STREAM_SESSION_EXPIRED' })
+    }
     res.json({ ok: true })
   } catch (err) {
     next(err)
