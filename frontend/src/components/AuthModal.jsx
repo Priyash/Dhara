@@ -29,7 +29,7 @@ function friendlyError(code) {
 }
 
 export default function AuthModal() {
-  const { authMode, authRedirectPath, closeAuth, signIn, signUp, setAuthMode, runScreenTransition, sendPasswordReset } = useStore()
+  const { authMode, authNotice, authRedirectPath, closeAuth, signIn, signUp, setAuthMode, runScreenTransition, sendPasswordReset } = useStore()
   const navigate = useNavigate()
 
   const [email,    setEmail]    = useState('')
@@ -94,7 +94,7 @@ export default function AuthModal() {
   }
 
   return (
-    <div className={styles.backdrop} role="dialog" aria-modal="true" aria-label="Sign in to Dhara">
+    <div className={styles.backdrop} role="dialog" aria-modal="true" aria-label={isSignUp ? 'Create your Dhara account' : 'Sign in to Dhara'}>
       <div className={styles.modal}>
         {/* Header */}
         <div className={styles.header}>
@@ -108,6 +108,7 @@ export default function AuthModal() {
           <p className={styles.sub}>
             {isSignUp ? 'Start watching Bengali content today' : 'Sign in to continue watching'}
           </p>
+          {authNotice && <p className={styles.notice} role="status">{authNotice}</p>}
         </div>
 
         {/* Tabs */}

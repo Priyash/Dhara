@@ -709,6 +709,8 @@ export default function Admin() {
   const removeActiveUpload = useStore((s) => s.removeActiveUpload)
   const [sessionLoading, setSessionLoading] = useState(true)
   const [adminAllowed, setAdminAllowed]     = useState(false)
+  const [sessionRetryable, setSessionRetryable] = useState(false)
+  const [sessionTry, setSessionTry]             = useState(0)
   const [sessionError, setSessionError]     = useState('')
   const [activeTab, setActiveTab]           = useState('content')
   const [artworkItem, setArtworkItem]       = useState(null)   // content item whose artwork A/B modal is open
@@ -1231,6 +1233,7 @@ export default function Admin() {
     ;(async () => {
       setSessionLoading(true)
       setSessionError('')
+      setSessionRetryable(false)
       try {
         await getAdminSession()
         if (!active) return
@@ -1242,12 +1245,14 @@ export default function Admin() {
         if (!active) return
         setAdminAllowed(false)
         setSessionError(err?.message || 'Admin access required.')
+        // A dropped connection or a 5xx is not a permissions problem: offer a retry.
+        setSessionRetryable(Boolean(err?.network) || !err?.status || err.status >= 500)
       } finally {
         if (active) setSessionLoading(false)
       }
     })()
     return () => { active = false }
-  }, [authLoading])
+  }, [authLoading, sessionTry])
 
   useEffect(() => {
     if (!adminAllowed) return undefined
@@ -2345,6 +2350,11 @@ export default function Admin() {
         <div className={styles.gate}>
           <ShieldAlert size={24} />
           <p>{sessionError || 'Admin access required.'}</p>
+          {sessionRetryable && (
+            <button type="button" className={styles.ghostBtn} onClick={() => setSessionTry((n) => n + 1)}>
+              Try again
+            </button>
+          )}
         </div>
       </main>
     )
@@ -2385,7 +2395,7 @@ export default function Admin() {
                 <AlertTriangle size={16} />
                 Switch to Live Mode
               </h2>
-              <button className={styles.modalClose} onClick={() => setShowLiveConfirm(false)}><X size={16} /></button>
+              <button className={styles.modalClose} onClick={() => setShowLiveConfirm(false)} aria-label="Close"><X size={16} /></button>
             </div>
             <div style={{ padding: '20px 24px 24px' }}>
               <p style={{ fontSize: 14, color: 'var(--color-text-muted)', lineHeight: 1.6, marginBottom: 20 }}>
@@ -3637,7 +3647,7 @@ export default function Admin() {
               <div className={styles.modalPanel} style={{ maxWidth: 680 }} role="dialog" aria-modal="true">
                 <div className={styles.modalHeader}>
                   <h2 className={styles.modalTitle}><Layers size={14} /> {editingShelfId ? 'Edit Shelf' : 'New Shelf'}</h2>
-                  <button className={styles.modalClose} onClick={closeShelfModal}><X size={16} /></button>
+                  <button className={styles.modalClose} onClick={closeShelfModal} aria-label="Close"><X size={16} /></button>
                 </div>
                 {shelfNotice && <p className={`${styles.message} ${styles.notice}`}>{shelfNotice}</p>}
                 {shelfError  && <p className={`${styles.message} ${styles.error}`}>{shelfError}</p>}
@@ -4027,7 +4037,7 @@ export default function Admin() {
               <div className={styles.modalPanel} style={{ maxWidth: 420 }} role="dialog" aria-modal="true">
                 <div className={styles.modalHeader}>
                   <h2 className={styles.modalTitle}><AlertTriangle size={14} /> Reject — Add Reason</h2>
-                  <button className={styles.modalClose} onClick={() => { setRejectModal(null); setRejectReason('') }}><X size={16} /></button>
+                  <button className={styles.modalClose} onClick={() => { setRejectModal(null); setRejectReason('') }} aria-label="Close"><X size={16} /></button>
                 </div>
                 <div style={{ padding: '16px 24px 24px' }}>
                   <p style={{ fontSize: 13, color: 'var(--color-text-muted)', marginBottom: 12 }}>
@@ -5012,7 +5022,7 @@ export default function Admin() {
               <div className={styles.modalPanel} style={{ maxWidth: 460 }} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
                 <div className={styles.modalHeader}>
                   <h2 className={styles.modalTitle}><Calculator size={15} /> Calculate Monthly Earnings</h2>
-                  <button className={styles.modalClose} onClick={() => { setShowCalcModal(false); setCalcResult(null) }}><X size={16} /></button>
+                  <button className={styles.modalClose} onClick={() => { setShowCalcModal(false); setCalcResult(null) }} aria-label="Close"><X size={16} /></button>
                 </div>
                 <div style={{ padding: '20px 24px 24px', display: 'flex', flexDirection: 'column', gap: 16 }}>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
@@ -5055,7 +5065,7 @@ export default function Admin() {
               <div className={styles.modalPanel} style={{ maxWidth: 440 }} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
                 <div className={styles.modalHeader}>
                   <h2 className={styles.modalTitle}><Wallet size={15} /> Process Payout</h2>
-                  <button className={styles.modalClose} onClick={() => setShowPayoutModal(null)}><X size={16} /></button>
+                  <button className={styles.modalClose} onClick={() => setShowPayoutModal(null)} aria-label="Close"><X size={16} /></button>
                 </div>
                 <div style={{ padding: '20px 24px 24px', display: 'flex', flexDirection: 'column', gap: 14 }}>
                   <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0 }}>
@@ -5097,7 +5107,7 @@ export default function Admin() {
               <div className={styles.modalPanel} style={{ maxWidth: 520 }} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
                 <div className={styles.modalHeader}>
                   <h2 className={styles.modalTitle}><Globe size={15} /> Manage View Rates</h2>
-                  <button className={styles.modalClose} onClick={() => setShowRatesModal(false)}><X size={16} /></button>
+                  <button className={styles.modalClose} onClick={() => setShowRatesModal(false)} aria-label="Close"><X size={16} /></button>
                 </div>
                 <div style={{ padding: '20px 24px 24px', display: 'flex', flexDirection: 'column', gap: 16 }}>
                   <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: 0 }}>
@@ -5174,7 +5184,7 @@ export default function Admin() {
               <div className={styles.modalPanel} style={{ maxWidth: 520 }} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
                 <div className={styles.modalHeader}>
                   <h2 className={styles.modalTitle}><Globe size={15} /> Manage Currency Rates</h2>
-                  <button className={styles.modalClose} onClick={() => setShowCurrencyModal(false)}><X size={16} /></button>
+                  <button className={styles.modalClose} onClick={() => setShowCurrencyModal(false)} aria-label="Close"><X size={16} /></button>
                 </div>
                 <div style={{ padding: '20px 24px 24px', display: 'flex', flexDirection: 'column', gap: 16 }}>
                   <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: 0 }}>
@@ -5311,7 +5321,7 @@ export default function Admin() {
                 <h2 className={styles.revSectionTitle}><Wallet size={16} /> Creator Payouts</h2>
                 <p className={styles.revSectionSub}>Revenue share distributed to content creators</p>
               </div>
-              <div style={{ display:'flex', gap:8, alignItems:'center', flexShrink:0, flexWrap:'wrap' }}>
+              <div style={{ display:'flex', gap:8, alignItems:'center', flexShrink:1, maxWidth:'100%', flexWrap:'wrap' }}>
                 <button className={styles.refreshBtn} onClick={loadCreatorRevenue} disabled={revenueLoading}>
                   <RefreshCw size={13} /> Refresh
                 </button>

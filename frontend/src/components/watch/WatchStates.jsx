@@ -27,6 +27,11 @@ const COPY = {
     title: 'This title isn’t available',
     body: 'It may have been removed, or the link is wrong.',
   },
+  error: {
+    Icon: WifiOff,
+    title: 'Something went wrong',
+    body: 'We couldn’t load this title right now. Please try again in a moment.',
+  },
   offline: {
     Icon: WifiOff,
     title: 'You’re offline',
@@ -44,7 +49,7 @@ export function WatchError({ kind, onRetry }) {
       <h1 className={styles.errorTitle}>{title}</h1>
       <p className={styles.errorBody}>{body}</p>
       <div className={styles.errorActions}>
-        {kind === 'offline'
+        {kind === 'offline' || kind === 'error'
           ? <button type="button" className={styles.primaryBtn} onClick={onRetry}><RotateCcw size={16} /> Try again</button>
           : <button type="button" className={styles.primaryBtn} onClick={() => navigate('/browse')}><Search size={16} /> Browse titles</button>}
         <button type="button" className={styles.actionBtn} onClick={() => navigate(-1)}><ArrowLeft size={16} /> Go back</button>
