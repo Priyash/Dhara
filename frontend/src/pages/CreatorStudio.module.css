@@ -1513,7 +1513,9 @@
 }
 
 .imagePreviewWrap {
-  width: 100%;
+  /* Cap the height so the Upload button stays on screen on phones. */
+  width: min(100%, calc(34dvh * 2 / 3));
+  margin-inline: auto;
   aspect-ratio: 2/3;
   border-radius: var(--radius-md);
   overflow: hidden;
@@ -3563,4 +3565,12 @@
   .pipeline { flex-direction: column; align-items: flex-start; row-gap: 12px; }
   .pipelineStage { width: 100%; }
   .pipelineArrow { display: none; }
+}
+
+.reviewHint {
+  margin: 10px 0 0;
+  font-family: var(--font-body);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-text-muted);
 }

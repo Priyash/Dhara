@@ -900,6 +900,18 @@ export default function CreatorStudio() {
 
   const closeModal = () => { setShowModal(false); setSubmitError('') }
 
+  // Escape closes the top-most popup, like Cancel — never mid-submit.
+  useEffect(() => {
+    if (!showModal && !showPayoutDetailsModal) return undefined
+    const onKey = (e) => {
+      if (e.key !== 'Escape' || submitting) return
+      if (showPayoutDetailsModal) setShowPayoutDetailsModal(false)
+      else setShowModal(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [showModal, showPayoutDetailsModal, submitting])
+
   const ff = (field) => (e) => setForm((prev) => ({ ...prev, [field]: e.target.value }))
 
   const handleImageUpload = async (field, file) => {
@@ -2479,7 +2491,7 @@ export default function CreatorStudio() {
                   ].map(({ field, label, hint, key }) => (
                     <div key={field} className={styles.imageSlot}>
                       <p className={styles.imageSlotLabel}>{label} <span className={styles.labelHint}>{hint}</span></p>
-                      <div className={styles.imagePreviewWrap}>
+                      <div className={styles.imagePreviewWrap} style={field === 'backdropUrl' ? { aspectRatio: '16 / 9' } : undefined}>
                         {form[field]
                           ? <img src={form[field]} alt={label} style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 4 }} />
                           : <div className={styles.imageEmpty}><ImagePlus size={22} opacity={0.3} /><span>No image</span></div>
@@ -2681,6 +2693,9 @@ export default function CreatorStudio() {
                       <dt>Poster</dt>    <dd style={{ color: form.posterUrl   ? '#4ade80' : '#888' }}>{form.posterUrl   ? '✓ Set' : 'Not set'}</dd>
                       <dt>Backdrop</dt>  <dd style={{ color: form.backdropUrl ? '#4ade80' : '#888' }}>{form.backdropUrl ? '✓ Set' : 'Not set'}</dd>
                     </dl>
+                    {!form.posterUrl && (
+                      <p className={styles.reviewHint}>A poster helps your title stand out. You can go back and add one, or submit now and add it later with “Artwork”.</p>
+                    )}
                   </div>
                   <div className={styles.reviewSection}>
                     <p className={styles.reviewHead}>Details</p>
