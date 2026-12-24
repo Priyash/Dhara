@@ -7,7 +7,7 @@ import {
   CreditCard, Check, Copy, AlertTriangle, Zap, Code2, Crown,
   UserCheck, UserX, FileCheck, FileX, ListPlus, Trash2, Eye,
   GripVertical, Layers, Plus, UploadIcon, IndianRupee,
-  Calculator, Wallet, Clock, ChevronDown, ChevronLeft, ChevronRight, TrendingUp, Users, BarChart2,
+  Calculator, Wallet, Clock, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, TrendingUp, Users, BarChart2,
   Activity, Server, AlertCircle, Database, Heart, MessageCircle, Play,
   Archive, Search, Info, RotateCcw, SlidersHorizontal, Globe, Banknote, ListOrdered,
 } from 'lucide-react'
@@ -845,6 +845,7 @@ export default function Admin() {
   const [editNotice, setEditNotice]   = useState('')
   const [editError, setEditError]     = useState('')
   const [contentSearch, setContentSearch]           = useState('')
+  const [contentShown, setContentShown]             = useState(40)   // render in pages: a big library would otherwise mount thousands of rows
   const [contentTypeFilter, setContentTypeFilter]   = useState('all')
   const [contentStatusFilter, setContentStatusFilter] = useState('all')
   const [showDeleted, setShowDeleted]               = useState(false)
@@ -1861,15 +1862,21 @@ export default function Admin() {
     }
   }
 
-  const handleShelfDrop = async (toIdx) => {
+  const handleShelfDrop = (toIdx) => {
     setDragOverShelfIdx(null)
-    if (dragShelfIdx === null || dragShelfIdx === toIdx) { setDragShelfIdx(null); return }
+    const from = dragShelfIdx
+    setDragShelfIdx(null)
+    if (from === null || from === toIdx) return
+    return moveShelf(from, toIdx)
+  }
+
+  const moveShelf = async (fromIdx, toIdx) => {
+    if (toIdx < 0 || toIdx >= shelves.length) return
     const previous = [...shelves]
     const reordered = [...shelves]
-    const [moved] = reordered.splice(dragShelfIdx, 1)
+    const [moved] = reordered.splice(fromIdx, 1)
     reordered.splice(toIdx, 0, moved)
     setShelves(reordered)
-    setDragShelfIdx(null)
     try {
       await reorderAdminShelves(reordered.map((s, i) => ({ id: s._id, displayOrder: i })))
       showToast({ type: 'success', message: 'Shelf order saved.' })
@@ -2481,7 +2488,7 @@ export default function Admin() {
                 className={styles.librarySearch}
                 placeholder="Search title or type…"
                 value={contentSearch}
-                onChange={(e) => setContentSearch(e.target.value)}
+                onChange={(e) => { setContentSearch(e.target.value); setContentShown(40) }}
               />
               <button
                 className={`${styles.primaryBtn} ${styles.libraryNewBtn}`}
@@ -2570,11 +2577,12 @@ export default function Admin() {
               <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} />
               Deleted{deletedItems.length > 0 ? ` · ${deletedItems.length}` : ''}
             </label>
+            <span className={styles.libraryCount}>{filteredContent.length} title{filteredContent.length === 1 ? '' : 's'}</span>
           </div>
 
           <div className={styles.libraryList}>
             {filteredContent.length === 0 && !showDeleted && <p className={styles.empty}>No content found.</p>}
-            {filteredContent.map((item) => {
+            {filteredContent.slice(0, contentShown).map((item) => {
               const isProcessing = processingContentIds.has(item._id)
               const hasVideo     = Boolean(item.bunnyVideoId)
               const canPublish   = hasVideo && !isProcessing
@@ -2644,10 +2652,11 @@ export default function Admin() {
                       className={`${styles.proToggleBtn} ${item.isPremium ? styles.proToggleBtnOn : ''}`}
                       onClick={() => handleTogglePremium(item)}
                       disabled={togglingPremium === item._id}
-                      title={item.isPremium ? 'Click to make Free' : 'Click to make Premium'}
+                      title={item.isPremium ? 'Premium: only subscribers can watch. Click to make it free.' : 'Free: anyone can watch. Click to make it Premium.'}
+                      aria-pressed={Boolean(item.isPremium)}
                     >
                       <Crown size={11} />
-                      {item.isPremium ? 'Free' : 'Premium'}
+                      {item.isPremium ? 'Premium' : 'Free'}
                     </button>
                     <button
                       className={styles.editBtn}
@@ -2676,6 +2685,11 @@ export default function Admin() {
                 </div>
               )
             })}
+            {filteredContent.length > contentShown && (
+              <button className={styles.showMoreBtn} onClick={() => setContentShown((n) => n + 40)}>
+                Show more ({filteredContent.length - contentShown} left)
+              </button>
+            )}
 
             {/* Deleted content section */}
             {showDeleted && (
@@ -3825,10 +3839,17 @@ export default function Admin() {
                 </div>
                 {shelf.tagline && <p className={styles.shelfTagline}>{shelf.tagline}</p>}
                 <p className={styles.shelfMeta}>{(shelf.contentIds || []).length} item{(shelf.contentIds || []).length !== 1 ? 's' : ''}</p>
+                {shelf.isActive && (shelf.contentIds || []).length === 0 && (
+                  <p className={styles.shelfWarn}>Empty: add titles before this row is useful on the home page.</p>
+                )}
               </div>
 
-              {/* Drag handle */}
-              <GripVertical size={14} className={styles.epDragHandle} title="Drag to reorder" />
+              {/* Drag handle (mouse) and arrows (touch and keyboard) */}
+              <div className={styles.shelfMoveCol}>
+                <GripVertical size={14} className={styles.epDragHandle} title="Drag to reorder" />
+                <button className={styles.shelfMoveBtn} aria-label={`Move ${shelf.name || 'shelf'} up`} disabled={idx === 0} onClick={() => moveShelf(idx, idx - 1)}><ChevronUp size={14} /></button>
+                <button className={styles.shelfMoveBtn} aria-label={`Move ${shelf.name || 'shelf'} down`} disabled={idx === shelves.length - 1} onClick={() => moveShelf(idx, idx + 1)}><ChevronDown size={14} /></button>
+              </div>
 
               {/* Actions */}
               <div className={styles.libraryActions}>

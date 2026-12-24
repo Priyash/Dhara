@@ -19,6 +19,10 @@
   -ms-overflow-style: none;
 }
 .tabBar::-webkit-scrollbar { display: none; }
+/* Hint that more tabs sit off-screen; padding keeps the last tab clear of the fade. */
+@media (max-width: 1100px) {
+  .tabBar { padding-right: 32px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+}
 
 .tab {
   display: flex;
@@ -1232,10 +1236,15 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 420px;
-  overflow-y: auto;
-  padding-right: 4px;
 }
+.libraryCount { font-size: 12.5px; color: rgba(255,255,255,0.5); margin-left: 12px; white-space: nowrap; }
+.shelfWarn { margin: 4px 0 0; font-size: 12px; color: #fbbf24; }
+.shelfMoveCol { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.shelfMoveBtn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 24px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.04); color: rgba(255,255,255,0.75); cursor: pointer; }
+.shelfMoveBtn:hover:not(:disabled) { background: rgba(255,255,255,0.1); }
+.shelfMoveBtn:disabled { opacity: 0.3; cursor: default; }
+.shelfMoveBtn:focus-visible { outline: 2px solid rgba(167,139,250,0.9); outline-offset: 2px; }
+
 
 .libraryRow {
   display: flex;
@@ -1280,7 +1289,7 @@
   gap: 7px;
   min-width: 0;
 }
-.libraryTitleRow .libraryTitle { flex: 1; min-width: 0; }
+.libraryTitleRow .libraryTitle { flex: 0 1 auto; min-width: 0; }
 
 /* Status badges */
 .contentStatusBadge {
@@ -1451,7 +1460,7 @@
   gap: 5px;
   font-size: 11.5px;
   font-family: var(--font-body);
-  color: rgba(255,255,255,0.3);
+  color: rgba(255,255,255,0.55);
   cursor: pointer;
   user-select: none;
   margin-left: auto;
@@ -2363,11 +2372,6 @@
     flex-shrink: 0;
     padding: 10px 14px;
     font-size: 12px;
-  }
-
-  /* Library list: taller on mobile since card has less chrome */
-  .libraryList {
-    max-height: 60dvh;
   }
 
   /* Each content row becomes a column: info top, actions bottom */
@@ -4260,3 +4264,13 @@
   color: var(--color-text-dim, rgba(255,255,255,0.6));
 }
 .chapterHintBad { color: #fca5a5; }
+
+.showMoreBtn { align-self: center; margin: 10px 0 4px; height: 38px; padding: 0 18px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.05); color: #fff; font: inherit; font-size: 13px; cursor: pointer; }
+.showMoreBtn:hover { background: rgba(255,255,255,0.1); }
+.showMoreBtn:focus-visible { outline: 2px solid rgba(167,139,250,0.9); outline-offset: 2px; }
+
+@media (max-width: 640px) {
+  .shelfRow { grid-template-columns: 1fr auto; gap: 10px; }
+  .shelfThumb { display: none; }
+  .shelfRow .libraryActions { grid-column: 1 / -1; }
+}
