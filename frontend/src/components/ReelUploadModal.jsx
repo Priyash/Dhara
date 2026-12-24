@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react'
+import { useState, useRef, useCallback, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import useUnloadGuard from '../hooks/useUnloadGuard'
 import {
@@ -395,11 +395,19 @@ export default function ReelUploadModal({ onClose, onCreated, onReelReady }) {
     onClose()
   }
 
+  const handleCloseRef = useRef(handleClose)
+  handleCloseRef.current = handleClose
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') handleCloseRef.current() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   // Portal renders outside the route pane so CSS transforms on animated
   // parent elements can't break position:fixed on the backdrop.
   return createPortal(
     <div className={styles.backdrop} onClick={(e) => { if (e.target === e.currentTarget) handleClose() }}>
-      <div className={styles.modal}>
+      <div className={styles.modal} role="dialog" aria-modal="true" aria-label="Upload reels">
 
         {/* ── Header ── */}
         <div className={styles.header}>
