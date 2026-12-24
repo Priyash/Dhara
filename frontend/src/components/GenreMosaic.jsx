@@ -21,7 +21,7 @@ function Tile({ item, large, onCardClick }) {
       aria-label={label}
     >
       {imgUrl
-        ? <img src={imgUrl} alt={label} className={styles.tileImg} />
+        ? <img src={imgUrl} alt={label} className={styles.tileImg} loading="lazy" decoding="async" />
         : <div className={styles.tileFallback} />
       }
       <div className={styles.tileOverlay} />

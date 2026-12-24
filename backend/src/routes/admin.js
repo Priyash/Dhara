@@ -28,6 +28,7 @@ import { CreatorPayout } from '../models/CreatorPayout.js'
 import { ViewRateConfig } from '../models/ViewRateConfig.js'
 import { CurrencyConfig } from '../models/CurrencyConfig.js'
 import { ViewEvent } from '../models/ViewEvent.js'
+import { computeBusinessMetrics } from '../services/businessMetrics.js'
 import { SearchLog } from '../models/SearchLog.js'
 import { Reel, REEL_MAX_DURATION_SECS } from '../models/Reel.js'
 import { SUPPORTED_PROVIDERS, getProviderStatus, getPayoutProviderStatus } from '../providers/index.js'
@@ -73,6 +74,7 @@ import { searchArchive, bunnyFetchFromUrl } from '../services/archiveImport.js'
 import { ArchiveCandidate } from '../models/ArchiveCandidate.js'
 import { ArchiveImportTask } from '../models/ArchiveImportTask.js'
 import { triggerImportDrain } from '../config/archiveImportWorker.js'
+import { isSubtitleLang, upsertSubtitleTrack, normalizeChapters, normalizeSeasonChapters } from './content.helpers.js'
 
 const router = Router()
 
@@ -544,7 +546,7 @@ router.post('/content', async (req, res, next) => {
       releaseYear, rating = 0, desc = '', posterUrl = '', backdropUrl = '',
       contentLanguage = 'Bengali', certification = null,
       contentWarnings = '', moodTags = [], badge = null, subtitleUrl = '',
-      isPremium = false, isFeatured = false, seasons = [],
+      isPremium = false, isFeatured = false, seasons = [], chapters = [],
     } = req.body
 
     if (!title?.trim()) return res.status(400).json({ error: 'Title is required' })
@@ -565,6 +567,7 @@ router.post('/content', async (req, res, next) => {
       posterUrl:       posterUrl?.trim() || '',
       backdropUrl:     backdropUrl?.trim() || '',
       subtitleUrl:     subtitleUrl?.trim() || '',
+      chapters:        normalizeChapters(chapters),
       contentLanguage: contentLanguage || 'Bengali',
       certification:   certification || null,
       contentWarnings: contentWarnings?.trim() || '',
@@ -590,6 +593,7 @@ router.post('/content', async (req, res, next) => {
                       duration:     String(ep.duration || '').trim(),
                       bunnyVideoId: '',
                       subtitleUrl:  String(ep.subtitleUrl || '').trim(),
+                      chapters:     normalizeChapters(ep.chapters),
                     }))
                 : [],
             }))
@@ -617,7 +621,7 @@ const ALLOWED_METADATA_FIELDS = [
   'releaseYear', 'rating', 'isPremium', 'isFeatured', 'badge',
   'posterUrl', 'backdropUrl', 'palette', 'subtitleUrl',
   'contentLanguage', 'certification', 'contentWarnings', 'moodTags', 'reviewCount',
-  'seasons',
+  'seasons', 'chapters',
 ]
 
 router.patch('/content/:id', async (req, res, next) => {
@@ -630,6 +634,8 @@ router.patch('/content/:id', async (req, res, next) => {
     if (Object.keys(updates).length === 0) {
       return res.status(400).json({ error: 'No valid fields to update' })
     }
+    if ('chapters' in updates) updates.chapters = normalizeChapters(updates.chapters)
+    if ('seasons' in updates)  updates.seasons  = normalizeSeasonChapters(updates.seasons)
 
     const item = await Content.findByIdAndUpdate(
       req.params.id,
@@ -753,7 +759,7 @@ router.post('/map-existing-video', async (req, res, next) => {
 // without requiring the client to resend the full seasons array.
 router.patch('/content/:id/subtitle', async (req, res, next) => {
   try {
-    const { subtitleUrl = '', seasonNumber, episodeNumber } = req.body
+    const { subtitleUrl = '', seasonNumber, episodeNumber, lang = '', label = '' } = req.body
     const url = String(subtitleUrl).trim()
 
     if (url) {
@@ -765,6 +771,27 @@ router.patch('/content/:id/subtitle', async (req, res, next) => {
       if (!parsed.pathname.endsWith('.vtt')) {
         return res.status(400).json({ error: 'Subtitle URL must point to a .vtt file' })
       }
+    }
+
+    // With `lang`, the file is stored as an extra language track (subtitles[])
+    // instead of the primary subtitleUrl. An empty URL removes that language.
+    if (lang) {
+      if (!isSubtitleLang(lang)) return res.status(400).json({ error: 'lang must be a language code such as "bn" or "en"' })
+      const doc = await Content.findById(req.params.id)
+      if (!doc) return res.status(404).json({ error: 'Content not found' })
+
+      let target = doc
+      if (episodeNumber) {
+        const sNum = Number(seasonNumber || 1)
+        const eNum = Number(episodeNumber)
+        target = doc.seasons.find((s) => s.number === sNum)?.episodes.find((e) => e.number === eNum)
+        if (!target) return res.status(404).json({ error: `Episode S${sNum}E${eNum} not found` })
+      }
+      target.subtitles = upsertSubtitleTrack(target.subtitles, lang, url, String(label).trim())
+      await doc.save()
+
+      bustContentCache()
+      return res.json({ success: true, subtitles: target.subtitles })
     }
 
     if (episodeNumber) {
@@ -1066,6 +1093,13 @@ router.get('/transactions', async (req, res, next) => {
  * Aggregated revenue stats: total, monthly breakdown, plan breakdown,
  * subscriber counts by status.
  */
+// Investor-facing KPIs, computed from data we already collect.
+router.get('/business-metrics', async (_req, res, next) => {
+  try {
+    res.json(await computeBusinessMetrics())
+  } catch (err) { next(err) }
+})
+
 router.get('/revenue', async (req, res, next) => {
   try {
     const twelveMonthsAgo = new Date(Date.now() - 365 * 86_400_000)
@@ -2374,6 +2408,115 @@ router.get('/audit-log', async (req, res, next) => {
     ])
 
     res.json({ actions, total, page: Number(page), pages: Math.ceil(total / limit) })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// ── Users — look up a customer, see their payments, grant or revoke access ──────
+
+const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const USER_LIST_FIELDS = 'email displayName photoURL emailVerified subscriptionStatus subscriptionPlan subscriptionExpiresAt subscriptionCancelledAt trialEndsAt graceEndsAt isCreator creatorStatus createdAt lastLoginAt'
+
+/**
+ * GET /api/admin/users?q=email-or-name&page=1
+ * Newest first when q is empty. Matches email or display name (case-insensitive substring).
+ */
+router.get('/users', async (req, res, next) => {
+  try {
+    const page  = Math.max(1, parseInt(req.query.page, 10) || 1)
+    const limit = 20
+    const q     = String(req.query.q || '').trim().slice(0, 80)
+    const filter = q
+      ? { $or: [{ email: new RegExp(escapeRegex(q), 'i') }, { displayName: new RegExp(escapeRegex(q), 'i') }] }
+      : {}
+
+    const [users, total] = await Promise.all([
+      User.find(filter).select(USER_LIST_FIELDS).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+      User.countDocuments(filter),
+    ])
+    res.json({ users, total, page, pages: Math.max(1, Math.ceil(total / limit)) })
+  } catch (err) {
+    next(err)
+  }
+})
+
+/**
+ * GET /api/admin/users/:id — profile fields plus the 20 latest transactions.
+ */
+router.get('/users/:id', async (req, res, next) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ error: 'Invalid user id' })
+    const user = await User.findById(req.params.id).select(USER_LIST_FIELDS + ' subscriptionStartedAt').lean()
+    if (!user) return res.status(404).json({ error: 'User not found' })
+
+    const [transactions, actions] = await Promise.all([
+      Transaction.find({ userId: user._id }).sort({ createdAt: -1 }).limit(20)
+        .select('plan planSnapshot amount currency status orderId paymentId failureReason createdAt').lean(),
+      AdminAction.find({ targetType: 'user', targetId: user._id }).sort({ createdAt: -1 }).limit(10).lean(),
+    ])
+    res.json({ user, transactions, actions })
+  } catch (err) {
+    next(err)
+  }
+})
+
+/**
+ * POST /api/admin/users/:id/subscription
+ * { action: 'grant', days: 1..366, plan?: 'monthly'|'annual'|'family', reason }
+ * { action: 'revoke', reason }
+ * Support tool: fix a charged-but-not-subscribed account, give goodwill days, or end access.
+ * A written reason is required and goes into the audit log.
+ */
+router.post('/users/:id/subscription', async (req, res, next) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ error: 'Invalid user id' })
+    const { action } = req.body || {}
+    const reason = String(req.body?.reason || '').trim().slice(0, 300)
+    if (!reason) return res.status(400).json({ error: 'Please give a reason — it goes into the audit log' })
+
+    const user = await User.findById(req.params.id).select('email subscriptionStatus subscriptionPlan subscriptionExpiresAt')
+    if (!user) return res.status(404).json({ error: 'User not found' })
+
+    if (action === 'grant') {
+      const days = Math.floor(Number(req.body?.days))
+      if (!Number.isFinite(days) || days < 1 || days > 366) {
+        return res.status(400).json({ error: 'Days must be a whole number from 1 to 366' })
+      }
+      const plan = ['monthly', 'annual', 'family'].includes(req.body?.plan) ? req.body.plan : (user.subscriptionPlan || 'monthly')
+      const now  = new Date()
+      const base = user.subscriptionStatus === 'active' && user.subscriptionExpiresAt && user.subscriptionExpiresAt > now
+        ? user.subscriptionExpiresAt : now
+      const expiresAt = new Date(base.getTime() + days * 86_400_000)
+
+      const set = {
+        subscriptionStatus:      'active',
+        subscriptionPlan:        plan,
+        subscriptionExpiresAt:   expiresAt,
+        graceEndsAt:             null,
+        subscriptionCancelledAt: null,
+      }
+      if (user.subscriptionStatus !== 'active') set.subscriptionStartedAt = now
+      await User.findByIdAndUpdate(user._id, { $set: set })
+      logAdminAction(req, 'grant_subscription', 'user', user._id, user.email, { days, plan, reason, expiresAt })
+      return res.json({ success: true, subscriptionStatus: 'active', subscriptionPlan: plan, subscriptionExpiresAt: expiresAt })
+    }
+
+    if (action === 'revoke') {
+      await User.findByIdAndUpdate(user._id, {
+        $set: {
+          subscriptionStatus:      'lapsed',
+          subscriptionExpiresAt:   null,
+          graceEndsAt:             null,
+          trialEndsAt:             null,
+          subscriptionCancelledAt: null,
+        },
+      })
+      logAdminAction(req, 'revoke_subscription', 'user', user._id, user.email, { reason, previousStatus: user.subscriptionStatus })
+      return res.json({ success: true, subscriptionStatus: 'lapsed' })
+    }
+
+    res.status(400).json({ error: "Action must be 'grant' or 'revoke'" })
   } catch (err) {
     next(err)
   }

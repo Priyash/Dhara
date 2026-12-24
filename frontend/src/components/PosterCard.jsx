@@ -1,5 +1,4 @@
 import { useEffect, useState, useRef, useMemo, memo } from 'react'
-import Hls from 'hls.js'
 import { Crown, Star } from 'lucide-react'
 import { cloudinaryTransform } from '../services/cloudinary'
 import { fetchTrailerUrl, recordInteractionEvent, chooseThumbnailVariant, rememberShownVariant } from '../services/api'
@@ -86,11 +85,16 @@ function PosterCard({ item, onClick, size = 'normal', isSubscribed = false, sour
     if (!el || !trailerSrc) return
     if (el.canPlayType('application/vnd.apple.mpegurl')) {
       el.src = trailerSrc
-    } else if (Hls.isSupported()) {
-      const hls = new Hls({ maxBufferLength: 10, startLevel: 0 })
-      hls.loadSource(trailerSrc)
-      hls.attachMedia(el)
-      hlsRef.current = hls
+    } else {
+      // hls.js is ~160 KB gzipped: load it only when a trailer actually plays,
+      // not on every Home visit.
+      import('hls.js').then(({ default: Hls }) => {
+        if (!Hls.isSupported() || videoRef.current !== el) return
+        const hls = new Hls({ maxBufferLength: 10, startLevel: 0 })
+        hls.loadSource(trailerSrc)
+        hls.attachMedia(el)
+        hlsRef.current = hls
+      }).catch(() => {})
     }
   }
 

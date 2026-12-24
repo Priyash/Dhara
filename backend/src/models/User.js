@@ -17,6 +17,8 @@ const userSchema = new mongoose.Schema(
     trialEndsAt:            { type: Date, default: null },
     graceEndsAt:            { type: Date, default: null },
     razorpaySubscriptionId: { type: String, default: null },
+    // Set when the user cancels: renewal stops, but access runs to subscriptionExpiresAt
+    subscriptionCancelledAt: { type: Date, default: null },
 
     watchlist:              [{ type: String }],
     likedContent:           [{ type: String }],

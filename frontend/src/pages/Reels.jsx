@@ -52,6 +52,16 @@ function timeAgo(iso) {
 
 // ── Root component — routes to grid or player based on URL ───────────────────
 
+// Mirrors the column counts in Reels.module.css (.grid).
+function gridColumns() {
+  const w = typeof window === 'undefined' ? 1280 : window.innerWidth
+  if (w >= 2560) return 6
+  if (w >= 1920) return 5
+  if (w >= 1100) return 4
+  if (w > 640) return 3
+  return 2
+}
+
 export default function Reels() {
   const { id } = useParams()
   return id ? <ReelPlayer startId={id} /> : <ReelGrid />
@@ -69,7 +79,14 @@ function ReelGrid() {
   const [total,       setTotal]       = useState(0)
   const [page,        setPage]        = useState(1)
   const [hasMore,     setHasMore]     = useState(false)
+  const [gridCols, setGridCols] = useState(() => gridColumns())
+  useEffect(() => {
+    const onResize = () => setGridCols(gridColumns())
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
   const [loading,     setLoading]     = useState(true)
+  const [loadFailed,  setLoadFailed]  = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [topHashtags, setTopHashtags] = useState([])
 
@@ -88,12 +105,13 @@ function ReelGrid() {
       if (tag) params.hashtag = tag
       const data = await fetchReels(params)
       const items = data.items || []
+      setLoadFailed(false)
       if (pg === 1) setReels(items)
       else          setReels((prev) => [...prev, ...items])
       setTotal(data.total || 0)
       setHasMore((data.page || 1) < (data.pages || 1))
     } catch {
-      if (pg === 1) setReels([])
+      if (pg === 1) { setReels([]); setLoadFailed(true) }
     } finally {
       setLoading(false)
       setLoadingMore(false)
@@ -114,6 +132,15 @@ function ReelGrid() {
     setLoadingMore(true)
     load(tab, hashtag, next)
   }, [loadingMore, hasMore, page, tab, hashtag, load])
+
+  // With the spotlight tile (4 slots) the last row can end short. When nothing
+  // more will load, drop the stragglers so the grid ends flush.
+  const hasFeature = !hashtag && reels.length >= 5
+  const shownReels = (() => {
+    if (hasMore || !hasFeature) return reels
+    const extra = (reels.length + 3) % gridCols
+    return extra && reels.length - extra >= 4 ? reels.slice(0, reels.length - extra) : reels
+  })()
 
   // Infinite scroll — trigger loadMore when sentinel enters viewport
   useEffect(() => {
@@ -139,29 +166,33 @@ function ReelGrid() {
     <div className={styles.gridRoot}>
 
       {/* ── Header ── */}
-      <div className={styles.gridHeader}>
-        <div className={styles.gridHeaderLeft}>
-          <Zap size={18} className={styles.gridHeaderIcon} />
+      <header className={styles.gridHeader}>
+        <div>
+          <p className={styles.gridKicker}><Zap size={13} aria-hidden="true" /> Short &amp; sweet</p>
           <h1 className={styles.gridTitle}>Reels</h1>
-          <span className={styles.gridCount}>{total > 0 ? `${fmt(total)} clips` : ''}</span>
+          <p className={styles.gridSub}>
+            Little moments from Bengal{total > 0 ? ` · ${fmt(total)} clips` : ''}
+          </p>
         </div>
-      </div>
-
-      {/* ── Tab bar ── */}
-      <div className={styles.gridTabs}>
-        <button
-          className={`${styles.gridTab} ${tab === 'newest' ? styles.gridTabActive : ''}`}
-          onClick={() => setTab('newest')}
-        >
-          <Zap size={12} /> For You
-        </button>
-        <button
-          className={`${styles.gridTab} ${tab === 'trending' ? styles.gridTabActive : ''}`}
-          onClick={() => setTab('trending')}
-        >
-          <TrendingUp size={12} /> Trending
-        </button>
-      </div>
+        <div className={styles.gridTabs} role="tablist" aria-label="Reel order">
+          <button
+            role="tab"
+            aria-selected={tab === 'newest'}
+            className={`${styles.gridTab} ${tab === 'newest' ? styles.gridTabActive : ''}`}
+            onClick={() => setTab('newest')}
+          >
+            <Zap size={13} aria-hidden="true" /> For you
+          </button>
+          <button
+            role="tab"
+            aria-selected={tab === 'trending'}
+            className={`${styles.gridTab} ${tab === 'trending' ? styles.gridTabActive : ''}`}
+            onClick={() => setTab('trending')}
+          >
+            <TrendingUp size={13} aria-hidden="true" /> Trending
+          </button>
+        </div>
+      </header>
 
       {/* ── Topic filter bar — chips sourced from backend aggregation ── */}
       {topHashtags.length > 0 && (
@@ -189,6 +220,15 @@ function ReelGrid() {
             <div key={i} className={styles.skelCard} />
           ))}
         </div>
+      ) : loadFailed && reels.length === 0 ? (
+        <div className={styles.gridEmpty} role="alert">
+          <Zap size={32} className={styles.gridEmptyIcon} />
+          <p className={styles.gridEmptyTitle}>Couldn't load reels</p>
+          <p className={styles.gridEmptySub}>Check your connection and try again.</p>
+          <button className={styles.gridEmptyClear} onClick={() => { setLoading(true); load(tab, hashtag, 1) }}>
+            Try again
+          </button>
+        </div>
       ) : reels.length === 0 ? (
         <div className={styles.gridEmpty}>
           <Zap size={32} className={styles.gridEmptyIcon} />
@@ -205,8 +245,15 @@ function ReelGrid() {
       ) : (
         <>
           <div className={styles.grid}>
-            {reels.map((reel) => (
-              <ReelCard key={reel._id} reel={reel} showGate={!isLoggedIn} onClick={() => handleReelClick(reel)} />
+            {shownReels.map((reel, i) => (
+              <ReelCard
+                key={reel._id}
+                reel={reel}
+                feature={i === 0 && !hashtag && reels.length >= 5}
+                rank={tab === 'trending' && i < 10 ? i + 1 : 0}
+                showGate={!isLoggedIn}
+                onClick={() => handleReelClick(reel)}
+              />
             ))}
           </div>
           {hasMore && <div ref={sentinelRef} className={styles.sentinel} />}
@@ -224,67 +271,60 @@ function ReelGrid() {
 
 // ── Individual grid card ──────────────────────────────────────────────────────
 
-function ReelCard({ reel, onClick, showGate = false }) {
+function ReelCard({ reel, onClick, showGate = false, feature = false, rank = 0 }) {
   const creator    = reel.creatorId
   const studioName = creator?.creatorProfile?.studioName || creator?.displayName || ''
 
   return (
     <article
-      className={styles.card}
+      className={`${styles.card} ${feature ? styles.cardFeature : ''}`}
       onClick={onClick}
       role="button"
       tabIndex={0}
       aria-label={reel.title || 'Reel'}
       onKeyDown={(e) => e.key === 'Enter' && onClick()}
     >
-      <div className={styles.cardPoster}>
-        {reel.thumbnailUrl && (
-          <img
-            src={reel.thumbnailUrl}
-            alt={reel.title || 'Reel'}
-            className={styles.cardPosterImg}
-            loading="lazy"
-            decoding="async"
-            onError={(e) => { e.currentTarget.style.display = 'none' }}
-          />
-        )}
+      {reel.thumbnailUrl && (
+        <img
+          src={reel.thumbnailUrl}
+          alt=""
+          className={styles.cardPosterImg}
+          loading="lazy"
+          decoding="async"
+          onError={(e) => { e.currentTarget.style.display = 'none' }}
+        />
+      )}
 
-        <div className={styles.cardGradient} aria-hidden="true" />
+      <div className={styles.cardGradient} aria-hidden="true" />
 
-        {/* Views — top left */}
+      {/* Rank — Bengali numerals on the Trending tab */}
+      {rank > 0 && <span className={styles.cardRank} aria-label={`Number ${rank}`}>{rank}</span>}
+
+      {/* Top chips */}
+      <div className={styles.cardTop}>
         {(reel.viewCount || 0) > 0 && (
-          <div className={styles.cardInfoViews} aria-hidden="true">
-            <Eye size={10} />{fmt(reel.viewCount)}
-          </div>
+          <span className={styles.cardChip} aria-label={`${fmt(reel.viewCount)} views`}>
+            <Eye size={11} aria-hidden="true" />{fmt(reel.viewCount)}
+          </span>
         )}
+        {reel.durationSecs > 0 && <span className={styles.cardChip}>{reel.durationSecs}s</span>}
+      </div>
 
-        {/* Duration — top right */}
-        {reel.durationSecs > 0 && (
-          <div className={styles.cardDur}>{reel.durationSecs}s</div>
-        )}
+      {/* Hover play */}
+      <div className={styles.cardPlayBtn} aria-hidden="true">
+        <Play size={18} fill="#fff" style={{ marginLeft: 2 }} />
+      </div>
 
-        {/* Hover play button */}
-        <div className={styles.cardPlayBtn} aria-hidden="true">
-          <Play size={17} fill="#fff" style={{ marginLeft: 2 }} />
-        </div>
+      {showGate && <div className={styles.cardGate}>Sign in to watch</div>}
 
-        {/* Gate */}
-        {showGate && (
-          <div className={styles.cardGate}>Sign in to watch</div>
-        )}
-
-        {/* Info panel */}
-        <div className={styles.cardInfo}>
-          {studioName && <p className={styles.cardInfoCreator}>{studioName}</p>}
-          {reel.title && <p className={styles.cardInfoTitle}>{reel.title}</p>}
-          {reel.hashtags?.length > 0 && (
-            <div className={styles.cardInfoTags}>
-              {reel.hashtags.slice(0, 2).map(t => (
-                <span key={t} className={styles.cardInfoTag}>#{t}</span>
-              ))}
-            </div>
-          )}
-        </div>
+      {/* Caption over the picture */}
+      <div className={styles.cardInfo}>
+        {feature && <span className={styles.cardBadge}><TrendingUp size={11} aria-hidden="true" /> Spotlight</span>}
+        {reel.title && <p className={styles.cardInfoTitle}>{reel.title}</p>}
+        <p className={styles.cardInfoCreator}>
+          {studioName}
+          {reel.hashtags?.[0] && <span className={styles.cardInfoTag}> · #{reel.hashtags[0]}</span>}
+        </p>
       </div>
     </article>
   )
@@ -324,6 +364,7 @@ function ReelPlayer({ startId }) {
   const stageRef         = useRef(null)
   const swipeStartRef    = useRef(null)
   const mouseDownRef     = useRef(null)   // desktop drag/click tracking
+  const [playerLoadFailed, setPlayerLoadFailed] = useState(false)
   const lastTouchRef     = useRef(0)      // suppress synthetic mouse events after touch
   const wheelCooldownRef = useRef(false)  // debounce wheel navigation
 
@@ -377,7 +418,7 @@ function ReelPlayer({ startId }) {
     }
 
     run()
-      .catch((err) => console.error('[reels load]', err?.message))
+      .catch((err) => { console.error('[reels load]', err?.message); setPlayerLoadFailed(true) })
       .finally(() => setLoading(false))
   }, [authLoading, isLoggedIn])
 
@@ -644,6 +685,7 @@ function ReelPlayer({ startId }) {
           <button className={styles.gateBtnGhost} onClick={() => openAuth('signup', '/reels')}>Create Free Account</button>
         </div>
         <p className={styles.gateFine}>Free trial available · No credit card required</p>
+        <button className={styles.gateBtnGhost} style={{ marginTop: 8 }} onClick={() => navigate('/')}>Back to Home</button>
       </div>
     </div>
   )
@@ -653,14 +695,23 @@ function ReelPlayer({ startId }) {
   if (!reels.length) return (
     <div className={styles.gate}>
       <div className={styles.gateCard}>
-        <p className={styles.gateTitle}>No reels yet</p>
-        <button className={styles.gateBtn} onClick={() => navigate('/reels')}>Back to Reels</button>
+        <p className={styles.gateTitle}>{playerLoadFailed ? "Couldn't load reels" : 'No reels yet'}</p>
+        {playerLoadFailed && <p className={styles.gateSub}>Check your connection and try again.</p>}
+        {playerLoadFailed && <button className={styles.gateBtn} onClick={() => window.location.reload()}>Try again</button>}
+        <button className={playerLoadFailed ? styles.gateBtnGhost : styles.gateBtn} onClick={() => navigate('/reels')}>Back to Reels</button>
       </div>
     </div>
   )
 
   return (
     <div className={styles.root}>
+      {reels[activeIndex]?.thumbnailUrl && (
+        <div
+          className={styles.ambient}
+          style={{ backgroundImage: `url("${reels[activeIndex].thumbnailUrl}")` }}
+          aria-hidden="true"
+        />
+      )}
       <div
         ref={stageRef}
         className={styles.stage}
@@ -694,7 +745,7 @@ function ReelPlayer({ startId }) {
 
         {/* Back — "< Reels" label style (YouTube Shorts / TikTok) */}
         <button className={styles.btnBack} onClick={() => navigate('/reels')} aria-label="Back to Reels">
-          <ChevronLeft size={24} /> Reels
+          <ChevronLeft size={20} aria-hidden="true" /> <span>Reels</span>
         </button>
 
         {/* Nav arrows */}
@@ -930,6 +981,7 @@ function ReelSlide({ reel, isActive, isNearby, userPaused, hlsUrl, muted, liked,
         setSlowMode(false)
       }}
     >
+      <div className={styles.frame}>
       <video
         ref={videoRef}
         className={styles.vid}
@@ -985,13 +1037,45 @@ function ReelSlide({ reel, isActive, isNearby, userPaused, hlsUrl, muted, liked,
         </div>
       )}
 
-      <div className={styles.bar}><div className={styles.fill} style={{ width: `${progress * 100}%` }} /></div>
+      {/* Sound — a labelled pill while muted, a quiet icon once it is on */}
+      <button
+        className={`${styles.soundBtn} ${muted ? styles.soundBtnOff : ''}`}
+        onClick={onMuteToggle}
+        aria-label={muted ? 'Unmute' : 'Mute'}
+      >
+        {muted ? <VolumeX size={16} aria-hidden="true" /> : <Volume2 size={16} aria-hidden="true" />}
+        {muted && <span>Tap for sound</span>}
+      </button>
 
-      {/* ── Right sidebar: Volume · Like · Comment · Share · Views ── */}
+      <div className={styles.bar} aria-hidden="true"><div className={styles.fill} style={{ width: `${progress * 100}%` }} /></div>
+      {/* ── Bottom-left: creator + caption + hashtags ── */}
+      <div className={styles.meta}>
+        <div className={styles.creatorRow}>
+          <div className={styles.avatarRing}>
+            {creator?.photoURL
+              ? <img src={creator.photoURL} alt={studioName} className={styles.avatar} />
+              : <div className={styles.avatarFb}>{studioName[0]?.toUpperCase()}</div>
+            }
+          </div>
+          <span className={styles.creatorName}>{studioName}</span>
+          <VerifiedBadge size={15} />
+        </div>
+        {reel.title && <p className={styles.caption}>{reel.title}</p>}
+        <p className={styles.metaLine}>
+          {fmt(vc)} views{reel.createdAt ? ` · ${timeAgo(reel.createdAt)}` : ''}
+        </p>
+        {reel.hashtags?.length > 0 && (
+          <div className={styles.tags}>
+            {reel.hashtags.slice(0, 4).map((t) => (
+              <span key={t} className={styles.tag}><Hash size={10} />{t}</span>
+            ))}
+          </div>
+        )}
+      </div>
+      </div>
+
+      {/* ── Action rail: Like · Comment · Share ── */}
       <div className={styles.actions}>
-        <button className={styles.igAction} onClick={onMuteToggle} aria-label={muted ? 'Unmute' : 'Mute'}>
-          {muted ? <VolumeX size={25} strokeWidth={1.6} /> : <Volume2 size={25} strokeWidth={1.6} />}
-        </button>
         <button
           className={`${styles.igAction} ${liked ? styles.igActionLiked : ''}`}
           onClick={() => {
@@ -1019,33 +1103,8 @@ function ReelSlide({ reel, isActive, isNearby, userPaused, hlsUrl, muted, liked,
           <span>Share</span>
         </button>
 
-        <div className={styles.igActionStat}>
-          <Eye size={24} strokeWidth={1.6} />
-          <span>{fmt(vc)}</span>
-        </div>
       </div>
 
-      {/* ── Bottom-left: creator + caption + hashtags ── */}
-      <div className={styles.meta}>
-        <div className={styles.creatorRow}>
-          <div className={styles.avatarRing}>
-            {creator?.photoURL
-              ? <img src={creator.photoURL} alt={studioName} className={styles.avatar} />
-              : <div className={styles.avatarFb}>{studioName[0]?.toUpperCase()}</div>
-            }
-          </div>
-          <span className={styles.creatorName}>{studioName}</span>
-          <VerifiedBadge size={15} />
-        </div>
-        {reel.title && <p className={styles.caption}>{reel.title}</p>}
-        {reel.hashtags?.length > 0 && (
-          <div className={styles.tags}>
-            {reel.hashtags.slice(0, 4).map((t) => (
-              <span key={t} className={styles.tag}><Hash size={10} />{t}</span>
-            ))}
-          </div>
-        )}
-      </div>
     </div>
   )
 }

@@ -1,43 +1,59 @@
-/* ── Wrapper ─────────────────────────────────────────────────────────────────*/
+/* ── Wrapper ─────────────────────────────────────────────────────────────────
+   A column: the picture on top, the control deck below it. Nothing is drawn
+   over the picture except short-lived chips (resume, skip intro, up next).  */
 .wrapper {
   background: #000;
   width: 100%;
   position: relative;
   color: #fff;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
-/* Fill parent container (used on Watch page where parent has explicit height) */
+/* Fill parent container (Watch page). The picture keeps 16:9 when the parent
+   is as tall as its content, and grows / shrinks to fill a parent with a set
+   height (theater mode, phone held sideways). */
 .wrapperFill {
   height: 100%;
 }
 
 .wrapperFill .videoArea {
-  height: 100%;
-  aspect-ratio: unset;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .fullscreen {
   position: fixed;
   inset: 0;
   z-index: 9999;
+  height: 100dvh;
 }
 
 /* ── Video area ──────────────────────────────────────────────────────────────*/
 .videoArea {
+  container: stage / size;   /* the pause screen sizes itself to the picture */
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 9;
+  max-height: var(--player-stage-max, none);
   background: #000;
-  cursor: none;
+  cursor: default;
   overflow: hidden;
   isolation: isolate;
+  flex: 0 0 auto;
 }
 
-.fullscreen .videoArea {
-  aspect-ratio: unset;
-  height: 100dvh;
+/* Full screen / phone sideways: the picture takes whatever the deck leaves.
+   When the deck slides away the picture grows back to full size. */
+.wrapperAutoHide .videoArea {
+  aspect-ratio: auto;
+  max-height: none;
+  flex: 1 1 0;
+  min-height: 0;
 }
+
+.idle .videoArea { cursor: none; }
 
 .video {
   width: 100%;
@@ -168,72 +184,121 @@
   background: rgba(219,39,119,0.22);
 }
 
-/* ── Controls bar — overlaid at bottom of video ──────────────────────────────*/
-.controlsBar {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  padding: 58px 24px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  background:
-    linear-gradient(to top, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.58) 54%, rgba(0,0,0,0.08) 86%, transparent 100%);
-  transition: opacity 0.22s ease, transform 0.22s ease;
-  z-index: 5;
+/* ── Control deck — below the picture ───────────────────────────────────────
+   Wide (≥600px of deck): one timeline row, then transport · chapter · labelled
+   buttons · next card. Narrow (phones): timeline, times + chapter, big
+   transport, then a row of labelled buttons. Container queries key the
+   layout off the deck's own width, so full screen on a phone held sideways
+   gets the wide layout.                                                      */
+.deck {
+  position: relative;
+  z-index: 6;
+  flex: 0 0 auto;
+  container-type: inline-size;
+  container-name: deck;
+  background: #121016;
+  border-top: 1px solid rgba(255,255,255,0.07);
+  padding: 12px 20px 10px;
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+  max-height: 260px;
+  opacity: 1;
+  visibility: visible;
+  transition: max-height 0.28s ease, padding 0.28s ease, opacity 0.2s ease, visibility 0s linear 0s;
+  font-family: var(--font-body, 'DM Sans', sans-serif);
 }
 
-.controlsVisible { opacity: 1; pointer-events: auto; }
-.controlsHidden  { opacity: 0; pointer-events: none; transform: translateY(8px); }
+/* Full screen, idle: the deck slides away (and can't be tabbed into) */
+.deckHidden {
+  max-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  opacity: 0;
+  overflow: hidden;
+  visibility: hidden;
+  border-top-color: transparent;
+  pointer-events: none;
+  transition: max-height 0.28s ease, padding 0.28s ease, opacity 0.2s ease, visibility 0s linear 0.28s;
+}
 
-.wrapper:has(.controlsVisible) .videoArea { cursor: default; }
-.wrapper:has(.controlsHidden)  .videoArea { cursor: none; }
+.wrapperAutoHide .deck {
+  background: #0f0c12;
+  padding-left: 28px;
+  padding-right: 28px;
+}
 
-/* ── Progress row ────────────────────────────────────────────────────────────*/
-.progressRow {
+/* ── Timeline row ──────────────────────────────────────────────────────────*/
+.trackRow {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
 }
 
 .timeElapsed,
 .timeRemaining {
-  font-size: 12px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   flex-shrink: 0;
+  min-width: 48px;
 }
 
 .timeElapsed {
-  color: rgba(255,255,255,0.8);
-  min-width: 44px;
+  color: #fff;
+  font-weight: 700;
 }
 
 .timeRemaining {
-  color: rgba(255,255,255,0.38);
-  min-width: 72px;
+  color: rgba(255,255,255,0.72);
   text-align: right;
 }
 
-/* Progress track */
+.trackChapter {
+  display: none;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fbbf24;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Running-stitch timeline. The track is the hit area; the dashed bars are
+   masked so buffer and progress read as stitches, filled pink → amber. */
 .progressTrack {
   flex: 1;
   position: relative;
   height: 4px;
-  background: rgba(255,255,255,0.16);
-  border-radius: 2px;
   cursor: pointer;
-  transition: height 0.15s ease, background 0.15s ease;
   min-width: 44px;
   touch-action: none;
+  transition: height 0.15s ease;
+}
+
+/* Taller invisible hit zone above and below the thin bar */
+.progressTrack::before {
+  content: '';
+  position: absolute;
+  inset: -12px 0;
+  cursor: pointer;
+}
+
+.trackBars {
+  position: absolute;
+  inset: 0;
+  border-radius: 2px;
+  background: rgba(255,255,255,0.34);
+  -webkit-mask: repeating-linear-gradient(90deg, #000 0 12px, transparent 12px 18px);
+          mask: repeating-linear-gradient(90deg, #000 0 12px, transparent 12px 18px);
+  overflow: hidden;
+  pointer-events: none;
 }
 
 .progressTrack:hover,
 .progressDragging {
   height: 6px;
-  background: rgba(255,255,255,0.2);
 }
 
 .progressDragging {
@@ -243,8 +308,7 @@
 .progressBuffer {
   position: absolute;
   top: 0; left: 0; bottom: 0;
-  background: rgba(255,255,255,0.22);
-  border-radius: 2px;
+  background: rgba(255,255,255,0.32);
   transition: width 0.5s linear;
   overflow: hidden;
 }
@@ -266,38 +330,54 @@
 .progressFill {
   position: absolute;
   top: 0; left: 0; bottom: 0;
-  background: linear-gradient(90deg, #db2777, #f472b6 72%, #f59e0b);
-  border-radius: 2px;
+  background: linear-gradient(90deg, #db2777, #f472b6 60%, #f59e0b);
   /* no transition — direct DOM updates during drag must be instant */
 }
 
+/* Playhead: always visible on the deck (it is not covering the picture) */
 .progressThumb {
   position: absolute;
   top: 50%;
-  transform: translate(-50%, -50%) scale(0);
+  transform: translate(-50%, -50%);
   width: 14px;
   height: 14px;
-  background: #f472b6;
+  background: #fff;
   border-radius: 50%;
-  box-shadow: 0 0 0 3px rgba(219,39,119,0.22), 0 2px 8px rgba(0,0,0,0.35);
+  box-shadow: 0 0 0 4px rgba(245,158,11,0.3), 0 0 14px 3px rgba(219,39,119,0.5);
   transition: transform 0.15s ease; /* only scale, not position */
   pointer-events: none;
+  z-index: 2;
 }
 
-.progressTrack:hover .progressThumb,
-.progressThumbDragging {
-  transform: translate(-50%, -50%) scale(1) !important;
+.progressTrack:hover .progressThumb {
+  transform: translate(-50%, -50%) scale(1.15);
 }
 
 .progressThumbDragging {
   transform: translate(-50%, -50%) scale(1.35) !important;
-  box-shadow: 0 0 0 6px rgba(219,39,119,0.2);
+  box-shadow: 0 0 0 6px rgba(245,158,11,0.28), 0 0 18px 4px rgba(219,39,119,0.6);
 }
 
-/* Hover tooltip — now contains canvas + time */
+/* Chapter starts: small diamonds above the stitches, amber once passed */
+.chapterTick {
+  position: absolute;
+  top: -9px;
+  width: 7px;
+  height: 7px;
+  transform: translateX(-50%) rotate(45deg);
+  background: rgba(255,255,255,0.72);
+  border-radius: 1px;
+  pointer-events: none;
+}
+
+.chapterTickPassed {
+  background: #fbbf24;
+}
+
+/* Hover preview: frame + time (+ chapter) above the timeline */
 .progressTooltip {
   position: absolute;
-  bottom: calc(100% + 14px);
+  bottom: calc(100% + 16px);
   transform: translateX(-50%);
   background: rgba(9,9,11,0.97);
   border: 1px solid rgba(255,255,255,0.1);
@@ -310,6 +390,7 @@
   pointer-events: none;
   backdrop-filter: blur(12px);
   box-shadow: 0 8px 24px rgba(0,0,0,0.6);
+  z-index: 3;
 }
 
 .thumbnailCanvas {
@@ -323,7 +404,7 @@
 }
 
 .tooltipTime {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   color: #fff;
   font-variant-numeric: tabular-nums;
@@ -331,90 +412,260 @@
   font-family: var(--font-body, sans-serif);
 }
 
-/* ── Control row ─────────────────────────────────────────────────────────────*/
+.tooltipChapter {
+  max-width: 160px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fbbf24;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Controls row ──────────────────────────────────────────────────────────*/
 .controlRow {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 14px;
+  gap: 16px;
+  margin-top: 6px;
   min-width: 0;
 }
 
-.leftControls,
-.rightControls {
+.transport {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.now {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   min-width: 0;
+  padding-left: 16px;
+  border-left: 1px solid rgba(255,255,255,0.12);
 }
 
-.leftControls {
-  flex: 1 1 auto;
+.nowKicker {
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #fbbf24;
 }
 
-.rightControls {
-  flex: 0 0 auto;
-  /* A touch more separation so CC · Settings · Fullscreen don't crowd the
-     scrubber / time readout on their left. */
-  margin-left: 6px;
+.nowTitle {
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-/* Standard control button */
+.nowTitleShow {
+  font-family: var(--font-display, 'Playfair Display', serif);
+  font-size: 17px;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+/* Round icon button (rewind, forward, mute) */
 .ctrlBtn {
-  background: rgba(255,255,255,0.02);
+  background: transparent;
   border: 1px solid transparent;
-  color: rgba(255,255,255,0.7);
+  color: rgba(255,255,255,0.86);
   cursor: pointer;
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
-  transition: color 0.15s, background 0.15s, border-color 0.15s, transform 0.1s;
+  border-radius: 999px;
+  transition: color 0.15s, background 0.15s, transform 0.1s;
   flex-shrink: 0;
 }
 
 .ctrlBtn:hover {
   color: #fff;
   background: rgba(255,255,255,0.1);
-  border-color: rgba(255,255,255,0.08);
 }
 
 .ctrlBtn:active,
-.ctrlBtnPrimary:active {
+.ctrlBtnPrimary:active,
+.labelBtn:active {
   transform: scale(0.96);
 }
 
 .ctrlBtn:focus-visible,
 .ctrlBtnPrimary:focus-visible,
+.labelBtn:focus-visible,
+.nextCard:focus-visible,
+.miniPlayBtn:focus-visible,
+.progressTrack:focus-visible,
 .chipBtn:focus-visible,
 .retryBtn:focus-visible {
-  outline: 2px solid rgba(244,114,182,0.75);
+  outline: 2px solid rgba(244,114,182,0.85);
   outline-offset: 2px;
 }
 
-/* Play / pause — larger, accent coloured */
+/* Play / pause — the one filled button */
 .ctrlBtnPrimary {
-  background: rgba(219,39,119,0.12);
-  border: 1px solid rgba(219,39,119,0.2);
+  background: #db2777;
+  border: 0;
   border-radius: 50%;
-  width: 44px;
-  height: 44px;
+  width: 52px;
+  height: 52px;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #db2777;
+  color: #fff;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, transform 0.1s;
+  transition: background 0.15s, transform 0.1s;
   flex-shrink: 0;
-  margin-right: 4px;
+  margin: 0 4px;
+  box-shadow: 0 6px 18px rgba(219,39,119,0.38);
 }
 
 .ctrlBtnPrimary:hover {
-  background: rgba(219,39,119,0.2);
-  border-color: rgba(219,39,119,0.4);
-  transform: scale(1.06);
+  background: #be185d;
+  transform: scale(1.04);
+}
+
+.miniPlayBtn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 0;
+  background: #db2777;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* Labelled button: icon with a short word under it */
+.labelBtn {
+  height: 52px;
+  min-width: 64px;
+  padding: 0 8px;
+  border-radius: 12px;
+  border: 0;
+  background: transparent;
+  color: rgba(255,255,255,0.86);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, transform 0.1s;
+  font-family: inherit;
+}
+
+.labelBtn:hover {
+  background: rgba(255,255,255,0.08);
+  color: #fff;
+}
+
+.labelText {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  max-width: 88px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.labelBtnOn {
+  color: #fff;
+}
+
+.labelBtnOn svg {
+  color: #f9a8d4;
+}
+
+.labelBtnUnavailable,
+.labelBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.labelBtnUnavailable:hover,
+.labelBtn:disabled:hover {
+  background: transparent;
+}
+
+/* Next episode card at the end of the row */
+.nextCard {
+  margin-left: 10px;
+  height: 52px;
+  max-width: 260px;
+  padding: 0 14px 0 6px;
+  border-radius: 14px;
+  border: 0;
+  background: rgba(219,39,119,0.16);
+  box-shadow: inset 0 0 0 1px rgba(244,114,182,0.5);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.15s;
+  min-width: 0;
+}
+
+.nextCard:hover { background: rgba(219,39,119,0.26); }
+
+.nextThumb {
+  width: 64px;
+  height: 40px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: #1f1a24;
+}
+
+.nextThumbEmpty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #f9a8d4;
+}
+
+.nextText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.nextKicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #f9a8d4;
+}
+
+.nextTitle {
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Volume */
@@ -435,38 +686,51 @@
   box-sizing: content-box;
 }
 
-/* Top-left title overlay inside the video area */
-.titleOverlay {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 6;
-  padding: 32px 20px 48px;
-  background: linear-gradient(to bottom, rgba(0,0,0,0.55) 0%, transparent 100%);
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.25s ease;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
+/* Medium deck: drop the next card's text before anything wraps */
+@container deck (max-width: 899px) {
+  .nextTitle { display: none; }
+  .nextCard { padding-right: 12px; }
+  .nextThumb { width: 52px; }
+  .volumeSlider { width: 64px; }
 }
 
-.titleOverlayVisible {
-  opacity: 1;
+/* Narrow deck (phones in portrait) */
+@container deck (max-width: 599px) {
+  .trackRow {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    column-gap: 8px;
+  }
+  .trackRow .progressTrack { order: -1; flex: 1 0 100%; }
+  .timeElapsed  { order: 0; min-width: 0; font-size: 12px; }
+  .trackChapter { order: 1; display: block; flex: 1 1 0; }
+  .timeRemaining { order: 2; min-width: 0; font-size: 12px; margin-left: auto; }
+  .speedBadge   { order: 1; }
+
+  .controlRow {
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 10px;
+    margin-top: 8px;
+  }
+  .transport { flex: 1 0 100%; justify-content: center; gap: 20px; }
+  .ctrlBtnPrimary { width: 60px; height: 60px; }
+  .volumeGroup { display: none; }
+  .now { display: none; }
+  .actions { flex: 1 0 100%; margin-left: 0; gap: 8px; }
+  .labelBtn { flex: 1 1 0; min-width: 0; background: rgba(255,255,255,0.05); }
+  .nextCard { display: none; }
+
+  /* Scrolled down the page: just play/pause and the timeline */
+  .deckCompact .trackRow { flex-wrap: nowrap; }
+  .deckCompact .trackRow .progressTrack { order: 0; flex: 1 1 auto; }
+  .deckCompact .trackChapter { display: none; }
+  .deckCompact .timeElapsed { display: none; }
 }
 
-.titleOverlayText {
-  font-size: 14px;
-  font-weight: 500;
-  color: rgba(255,255,255,0.85);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: min(68%, 720px);
-  letter-spacing: 0.1px;
-  margin: 0;
+.deckCompact {
+  padding-top: 8px;
+  padding-bottom: 8px;
 }
 
 .streamBadge {
@@ -486,30 +750,45 @@
   white-space: nowrap;
 }
 
-/* Back button rendered inside the player top overlay */
+/* Back button — a small round button in the picture's top-left corner that
+   fades away with the controls while playing */
 .backOverlayBtn {
-  flex-shrink: 0;
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 9;   /* above the pause screen */
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
-  background: transparent;
-  border: none;
-  color: rgba(255,255,255,0.92);
+  background: rgba(10,10,14,0.5);
+  border: 1px solid rgba(255,255,255,0.18);
+  color: rgba(255,255,255,0.94);
   cursor: pointer;
-  pointer-events: all;
-  transition: background 0.15s, transform 0.12s;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease, background 0.15s, transform 0.12s;
+}
+
+.backOverlayVisible {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .backOverlayBtn:hover {
-  background: rgba(255,255,255,0.14);
+  background: rgba(255,255,255,0.16);
 }
 
 .backOverlayBtn:active {
-  background: rgba(255,255,255,0.22);
   transform: scale(0.92);
+}
+
+.backOverlayBtn:focus-visible {
+  opacity: 1;
+  outline: 2px solid rgba(244,114,182,0.85);
+  outline-offset: 2px;
 }
 
 /* Large center play button — shown when paused */
@@ -572,8 +851,8 @@
 /* ── Settings panel ──────────────────────────────────────────────────────────*/
 .settingsPanel {
   position: absolute;
-  right: 24px;
-  bottom: 110px;
+  right: 16px;
+  bottom: 16px;
   z-index: 9;
   width: min(280px, calc(100% - 48px));
   border: 1px solid rgba(255,255,255,0.08);
@@ -722,7 +1001,7 @@
 
 @media (max-width: 720px) {
   .countdownOverlay {
-    bottom: 80px;
+    bottom: 12px;
     right: 12px;
   }
 
@@ -734,41 +1013,9 @@
 
   .countdownRing { width: 40px; height: 40px; }
 
-  .controlsBar {
-    /* max() picks the larger of the two: 10px floor or iPhone home-indicator height */
-    padding: 44px 12px max(10px, env(safe-area-inset-bottom));
-    gap: 6px;
-  }
-
-  .controlRow {
-    gap: 4px;
-  }
-
-  .ctrlBtn {
-    width: 36px;
-    height: 36px;
-  }
-
-  .ctrlBtnPrimary {
-    width: 42px;
-    height: 42px;
-  }
-
-  /* Hide volume group on mobile — device buttons + swipe gesture control volume */
-  .volumeGroup {
-    display: none;
-  }
-
-  .timeRemaining {
-    display: none;
-  }
-
-  .titleOverlay {
-    padding: 20px 12px 40px;
-  }
-
-  .titleOverlayText {
-    max-width: 100%;
+  .deck {
+    padding-left: 14px;
+    padding-right: 14px;
   }
 
   .streamBadge {
@@ -777,7 +1024,7 @@
 
   .settingsPanel {
     right: 12px;
-    bottom: max(82px, calc(72px + env(safe-area-inset-bottom)));
+    bottom: 12px;
     width: min(300px, calc(100% - 24px));
     border-radius: 14px;
   }
@@ -787,37 +1034,15 @@
   }
 
   .skipIntroBtn {
-    bottom: max(80px, calc(70px + env(safe-area-inset-bottom)));
+    bottom: 12px;
     left: 12px;
   }
 }
 
 /* ── iPad (641–1024px) — touch device, slightly tighter than desktop ─────────*/
-@media (min-width: 641px) and (max-width: 1024px) {
-  .controlsBar {
-    padding: 52px 20px 14px;
-    gap: 8px;
-  }
 
-  .ctrlBtn {
-    width: 40px;
-    height: 40px;
-  }
-
-  .volumeSlider {
-    width: 90px;
-  }
-}
 
 @media (max-width: 520px) {
-  .leftControls {
-    gap: 0;
-  }
-
-  .rightControls {
-    gap: 0;
-  }
-
   .progressTooltip {
     transform: translateX(-50%) scale(0.86);
     transform-origin: bottom center;
@@ -879,6 +1104,11 @@
   .ctrlBtnPrimary {
     min-width: 44px;
     min-height: 44px;
+  }
+
+  /* Phones and tablets have volume buttons; keep just the mute toggle */
+  .volumeSlider {
+    display: none;
   }
 }
 
@@ -948,26 +1178,11 @@
 }
 .castingStopBtn:hover { background: rgba(219,39,119,0.3); }
 
-/* ── Chapter marks on the progress track ────────────────────────────────────*/
-.chapterMark {
-  position: absolute;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  width: 2px;
-  height: 8px;
-  background: rgba(255,255,255,0.25);
-  border-radius: 1px;
-  pointer-events: none;
-  z-index: 1;
-}
-.progressTrack:hover .chapterMark,
-.progressDragging .chapterMark { height: 10px; }
-
 /* ── "Up next" countdown overlay ────────────────────────────────────────────*/
 .countdownOverlay {
   position: absolute;
-  bottom: 96px;
-  right: 24px;
+  bottom: 20px;
+  right: 20px;
   z-index: 10;
   animation: countdownSlideIn 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -1217,8 +1432,8 @@
 /* ── Skip Intro button ───────────────────────────────────────────────────────*/
 .skipIntroBtn {
   position: absolute;
-  bottom: 96px;
-  left: 24px;
+  bottom: 20px;
+  left: 20px;
   z-index: 7;
   padding: 9px 20px;
   border: 1px solid rgba(255,255,255,0.35);
@@ -1384,7 +1599,7 @@
 
 @media (max-width: 720px) {
   .skipIntroBtn {
-    bottom: 80px;
+    bottom: 12px;
     left: 12px;
     font-size: 12px;
     padding: 8px 16px;
@@ -1399,15 +1614,13 @@
 
 /* TV / 4K: much larger controls */
 @media (min-width: 1920px) {
-  .controlsBar {
-    padding: 80px 48px 32px;
-    gap: 16px;
+  .deck {
+    padding: 16px 40px 14px;
   }
 
   .ctrlBtn {
     width: 52px;
     height: 52px;
-    border-radius: 10px;
   }
 
   .ctrlBtnPrimary {
@@ -1433,14 +1646,10 @@
     width: 120px;
   }
 
-  .titleOverlayText {
-    font-size: 18px;
-  }
-
   .settingsPanel {
     width: 320px;
-    right: 48px;
-    bottom: 140px;
+    right: 32px;
+    bottom: 24px;
   }
 }
 
@@ -1685,4 +1894,397 @@
   12%  { opacity: 1; }
   75%  { opacity: 1; }
   100% { opacity: 0; }
+}
+
+/* ── Subtitles: size set from the player's Text size setting ──────────────── */
+.video::cue {
+  font-size: calc(1.15rem * var(--cue-scale, 1));
+  line-height: 1.35;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+}
+
+@media (min-width: 1024px) {
+  .video::cue { font-size: calc(1.45rem * var(--cue-scale, 1)); }
+}
+
+.fullscreen .video::cue { font-size: calc(1.8rem * var(--cue-scale, 1)); }
+
+.captionSizeRow {
+  display: flex;
+  gap: 6px;
+  padding: 4px 12px 12px;
+}
+
+.captionSizeBtn {
+  flex: 1;
+  padding: 7px 0;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.captionSizeBtnActive {
+  background: #fff;
+  border-color: #fff;
+  color: #000;
+}
+
+/* ── Keyboard focus rings ─────────────────────────────────────────────────── */
+.ctrlBtn:focus-visible,
+.settingsMenuRow:focus-visible,
+.settingsListRow:focus-visible,
+.settingsBackBtn:focus-visible,
+.captionSizeBtn:focus-visible,
+.countdownPlayNow:focus-visible,
+.countdownCancel:focus-visible,
+.skipIntroBtn:focus-visible,
+.centerPlayBtn:focus-visible {
+  outline: 2px solid #f9a8d4;
+  outline-offset: 2px;
+}
+
+/* ── Resume chip ─────────────────────────────────────────────────────────── */
+.resumeChip {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 14px;
+  border-radius: 999px;
+  background: rgba(15, 15, 20, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+.resumeChipBtn {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.resumeChipBtn:hover { background: rgba(255, 255, 255, 0.24); }
+.resumeChipBtn:focus-visible { outline: 2px solid #f9a8d4; outline-offset: 2px; }
+
+.countdownNote {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.settingsNote {
+  margin: 0;
+  padding: 8px 14px 12px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.55);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+@media (max-width: 600px) {
+  .resumeChip { left: 10px; bottom: 10px; }
+}
+
+/* ── Pause screen ────────────────────────────────────────────────────────────
+   After a pause of a couple of seconds: the frame dims from the left and a
+   title card fades in — what you're watching, Resume / Start over, and the
+   next few episodes. Scales with the picture (container queries on .videoArea):
+   the full card on big pictures, title + Resume on a phone's small one.     */
+.pauseScreen {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  padding: clamp(16px, 5.5cqw, 72px);
+  padding-top: clamp(64px, 9cqh, 96px);
+  background:
+    linear-gradient(to top, rgba(0,0,0,0.78) 0%, rgba(0,0,0,0) 42%),
+    linear-gradient(90deg, rgba(6,6,9,0.94) 0%, rgba(6,6,9,0.8) 38%, rgba(6,6,9,0.2) 72%, rgba(6,6,9,0.35) 100%);
+  animation: pauseIn 0.4s ease both;
+  cursor: pointer;
+  font-family: var(--font-body, 'DM Sans', sans-serif);
+}
+
+@keyframes pauseIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+.pauseCard {
+  text-shadow: 0 1px 14px rgba(0,0,0,0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: min(560px, 54cqw);
+  cursor: default;
+  animation: pauseCardIn 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pauseScreen, .pauseCard, .pauseNext { animation: none; }
+}
+
+@keyframes pauseCardIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.pauseKicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #fbbf24;
+}
+
+.pauseTitle {
+  margin: 0;
+  font-family: var(--font-display, 'Playfair Display', serif);
+  font-weight: 900;
+  font-size: clamp(26px, 5.4cqw, 66px);
+  line-height: 1.03;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+
+.pauseSub {
+  margin: 0;
+  font-size: clamp(14px, 1.6cqw, 19px);
+  font-weight: 600;
+  color: #fff;
+}
+
+.pauseMeta {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 14px;
+  color: rgba(255,255,255,0.8);
+}
+
+.pauseBadge {
+  border: 1px solid rgba(255,255,255,0.55);
+  border-radius: 4px;
+  padding: 0 6px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.pauseSynopsis {
+  margin: 0;
+  max-width: 540px;
+  font-size: clamp(14px, 1.4cqw, 17px);
+  line-height: 1.6;
+  color: rgba(255,255,255,0.88);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.pauseActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.pauseResumeBtn,
+.pauseRestartBtn {
+  height: 50px;
+  padding: 0 22px;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  color: #fff;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  transition: background 0.15s, transform 0.1s;
+}
+
+.pauseResumeBtn {
+  border: 0;
+  background: #db2777;
+  box-shadow: 0 8px 24px rgba(219,39,119,0.4);
+}
+
+.pauseResumeBtn:hover { background: #be185d; }
+
+.pauseRestartBtn {
+  border: 1px solid rgba(255,255,255,0.38);
+  background: rgba(10,10,14,0.55);
+  backdrop-filter: blur(6px);
+  font-weight: 600;
+}
+
+.pauseRestartBtn:hover { background: rgba(255,255,255,0.14); }
+
+.pauseResumeBtn:active,
+.pauseRestartBtn:active { transform: scale(0.97); }
+
+.pauseResumeBtn:focus-visible,
+.pauseRestartBtn:focus-visible,
+.pauseEp:focus-visible {
+  outline: 2px solid rgba(244,114,182,0.85);
+  outline-offset: 3px;
+}
+
+.pauseProgress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  color: rgba(255,255,255,0.75);
+}
+
+.pauseProgressBar {
+  position: relative;
+  width: 180px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.2);
+  overflow: hidden;
+}
+
+.pauseProgressBar > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(90deg, #db2777, #f59e0b);
+}
+
+/* Up next row along the bottom */
+.pauseNext {
+  cursor: default;
+  animation: pauseCardIn 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.08s both;
+}
+
+.pauseNextHead {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.pauseNextRow {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  max-width: 1100px;
+}
+
+.pauseEp {
+  padding: 0;
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 12px;
+  background: rgba(12,12,16,0.72);
+  overflow: hidden;
+  text-align: left;
+  color: #fff;
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.15s, transform 0.15s;
+}
+
+.pauseEp:hover {
+  border-color: rgba(244,114,182,0.7);
+  transform: translateY(-2px);
+}
+
+.pauseEpFirst {
+  border: 2px solid #f472b6;
+}
+
+.pauseEpThumb {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  background: linear-gradient(135deg, #2a1830, #3b1d2c);
+}
+
+.pauseEpThumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.pauseEpTag {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #db2777;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.pauseEpTitle {
+  display: block;
+  padding: 9px 12px 10px;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pauseEpDur {
+  font-weight: 400;
+  color: rgba(255,255,255,0.65);
+}
+
+/* Shorter pictures: drop the episode row (the page lists episodes anyway),
+   then the details. The top padding always clears the back button. */
+@container stage (max-height: 640px) {
+  .pauseNext { display: none; }
+  .pauseScreen { justify-content: center; }
+}
+
+@container stage (max-height: 380px) {
+  .pauseSynopsis,
+  .pauseMeta { display: none; }
+  .pauseCard { gap: 8px; }
+}
+
+@container stage (max-height: 280px), (max-width: 520px) {
+  .pauseProgress { display: none; }
+  .pauseCard { max-width: 100%; }
+  .pauseScreen { background: rgba(6,6,9,0.72); justify-content: flex-start; padding-bottom: 12px; }
+  .pauseTitle { font-size: clamp(22px, 14cqh, 40px); }
+  .pauseKicker { font-size: 11px; }
+  .pauseResumeBtn,
+  .pauseRestartBtn { height: 42px; padding: 0 16px; font-size: 14px; }
+}
+
+@container stage (max-height: 240px) {
+  .pauseSub,
+  .pauseKicker { display: none; }
 }

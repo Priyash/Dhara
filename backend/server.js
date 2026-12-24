@@ -31,6 +31,7 @@ import adminRoutes          from './src/routes/admin.js'
 import creatorRoutes        from './src/routes/creator.js'
 import reelRoutes           from './src/routes/reels.js'
 import recommendationRoutes from './src/routes/recommendations.js'
+import clientErrorRoutes from './src/routes/clientErrors.js'
 import { errorHandler } from './src/middleware/errorHandler.js'
 
 // ── Startup env validation ────────────────────────────────────────────────────
@@ -169,6 +170,7 @@ app.use('/api/admin',           adminRoutes)
 app.use('/api/creator',         creatorRoutes)
 app.use('/api/reels',           reelRoutes)
 app.use('/api/recommendations', recommendationRoutes)
+app.use('/api/client-errors',   clientErrorRoutes)
 
 // Health endpoint — always responds, even while DB is disconnected
 app.get('/health', (_req, res) => {

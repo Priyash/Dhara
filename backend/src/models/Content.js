@@ -1,6 +1,21 @@
 import mongoose from 'mongoose'
 import { phoneticKey } from '../utils/banglish.js'
 
+// Extra WebVTT tracks beyond the primary `subtitleUrl` (which is in the title's
+// own audio language). Lets a title carry e.g. Bengali + English subtitles.
+const subtitleTrackSchema = new mongoose.Schema({
+  lang:  { type: String, required: true },   // BCP-47 code: 'bn', 'en', 'hi'
+  label: { type: String, default: '' },      // shown in the player menu; derived from lang when empty
+  url:   { type: String, required: true },   // WebVTT (.vtt) URL
+}, { _id: false })
+
+// Named chapter markers drawn on the player's timeline. Cleaned on save by
+// normalizeChapters (routes/content.helpers.js): sorted, one per start time.
+const chapterSchema = new mongoose.Schema({
+  title:     { type: String, required: true, trim: true, maxlength: 80 },
+  startSecs: { type: Number, required: true, min: 0, max: 86400 },
+}, { _id: false })
+
 const episodeSchema = new mongoose.Schema({
   number:       { type: Number, required: true },
   title:        { type: String, default: '' },
@@ -8,6 +23,8 @@ const episodeSchema = new mongoose.Schema({
   duration:     { type: String, default: '' },
   bunnyVideoId: String,  // Bunny Stream video GUID for this episode
   subtitleUrl:  { type: String, default: '' },  // WebVTT (.vtt) URL for this episode
+  subtitles:    { type: [subtitleTrackSchema], default: [] },
+  chapters:     { type: [chapterSchema], default: [] },
   viewCount:    { type: Number, default: 0, min: 0 },
 })
 
@@ -41,6 +58,8 @@ const contentSchema = new mongoose.Schema(
     backdropUrl:  String,                            // Cloudinary landscape image (16:9) for hero
     trailerVideoId: String,                          // optional Bunny trailer GUID
     subtitleUrl:    { type: String, default: '' },   // WebVTT (.vtt) URL — Film/Documentary root video only
+    subtitles:      { type: [subtitleTrackSchema], default: [] },  // extra languages for the root video
+    chapters:       { type: [chapterSchema], default: [] },        // timeline chapters for the root video
     seasons:      [seasonSchema],
     cast:         [String],
     director:     String,

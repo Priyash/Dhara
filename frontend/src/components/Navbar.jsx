@@ -85,6 +85,7 @@ export default function Navbar() {
             <button
               className={`${styles.link} ${activeLink === link ? styles.linkActive : ''}`}
               data-navactive={activeLink === link || undefined}
+              aria-current={activeLink === link ? 'page' : undefined}
               onClick={() => navigate(NAV_ROUTES[link] || '/')}
             >
               {link}

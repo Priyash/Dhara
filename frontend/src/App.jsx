@@ -13,6 +13,7 @@ import ScreenTransition from './components/ScreenTransition'
 import VerifyEmailModal from './components/VerifyEmailModal'
 import ReelUploadsToast from './components/ReelUploadsToast'
 import styles from './App.module.css'
+import { reportClientError } from './services/reportError'
 
 // Lazy-loaded routes — not part of the initial bundle.
 // Home and Browse are loaded eagerly since every user visits them.
@@ -22,6 +23,7 @@ const Profile       = lazy(() => import('./pages/Profile'))
 const Admin         = lazy(() => import('./pages/Admin'))
 const CreatorStudio = lazy(() => import('./pages/CreatorStudio'))
 const Reels         = lazy(() => import('./pages/Reels'))
+const Info          = lazy(() => import('./pages/Info'))
 
 class ErrorBoundary extends Component {
   constructor(props) {
@@ -35,6 +37,7 @@ class ErrorBoundary extends Component {
 
   componentDidCatch(error, info) {
     console.error('[ErrorBoundary]', error, info.componentStack)
+    reportClientError('boundary', error, { componentStack: info.componentStack })
   }
 
   componentDidUpdate(prevProps) {
@@ -91,6 +94,7 @@ function AnimatedRoutes() {
           <Route path="/creator-studio"  element={<CreatorStudio />} />
           <Route path="/reels"           element={<Reels />} />
           <Route path="/reels/:id"       element={<Reels />} />
+          <Route path="/info/:slug"      element={<Info />} />
           <Route path="*"                element={<NotFound />} />
           </Routes>
         </Suspense>

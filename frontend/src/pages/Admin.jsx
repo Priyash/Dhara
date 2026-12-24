@@ -1,3 +1,4 @@
+import useUnloadGuard from '../hooks/useUnloadGuard'
 import { useEffect, useMemo, useCallback, useState, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -6,9 +7,9 @@ import {
   CreditCard, Check, Copy, AlertTriangle, Zap, Code2, Crown,
   UserCheck, UserX, FileCheck, FileX, ListPlus, Trash2, Eye,
   GripVertical, Layers, Plus, UploadIcon, IndianRupee,
-  Calculator, Wallet, Clock, ChevronDown, ChevronLeft, ChevronRight, TrendingUp, Users, BarChart2,
+  Calculator, Wallet, Clock, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, TrendingUp, Users, BarChart2,
   Activity, Server, AlertCircle, Database, Heart, MessageCircle, Play,
-  Archive, Search, Info, RotateCcw, SlidersHorizontal, Globe, Banknote,
+  Archive, Search, Info, RotateCcw, SlidersHorizontal, Globe, Banknote, ListOrdered,
 } from 'lucide-react'
 import { uploadToCloudinary, cloudinaryTransform } from '../services/cloudinary'
 import { useStore } from '../store/useStore'
@@ -33,8 +34,11 @@ import {
   listAdminThumbnailVariants, createAdminThumbnailVariant, updateAdminThumbnailVariant, deleteAdminThumbnailVariant, extractAdminThumbnailFrames,
 } from '../services/api'
 import ThumbnailVariantModal from '../components/ThumbnailVariantModal'
+import UsersTab from '../components/admin/UsersTab'
+import BusinessTab from '../components/admin/BusinessTab'
 import styles from './Admin.module.css'
 import { isValidDuration } from '../utils/duration'
+import { parseChapterText, formatChapterText } from '../utils/chapters'
 
 // ── Monitor dashboard — SVG chart components ─────────────────────────────────
 
@@ -464,6 +468,8 @@ const TABS = [
   { id: 'uploads',  label: 'Uploads',         icon: UploadCloud  },
   { id: 'shelves',  label: 'Shelves',         icon: Layers       },
   { id: 'payments', label: 'Payments',        icon: CreditCard   },
+  { id: 'users',    label: 'Users',           icon: Users        },
+  { id: 'business', label: 'Business',        icon: TrendingUp   },
   { id: 'creators', label: 'Creator Hub',     icon: UserCheck    },
   { id: 'revenue',  label: 'Creator Revenue', icon: IndianRupee  },
   { id: 'monitor',  label: 'Monitor',         icon: Activity     },
@@ -527,7 +533,20 @@ const EMPTY_EDIT_FORM = {
   isPremium: false, isFeatured: false, badge: '',
   posterUrl: '', backdropUrl: '', palette: '', reviewCount: '',
   contentLanguage: 'Bengali', certification: '', contentWarnings: '',
-  moodTags: '', bunnyVideoId: '', subtitleUrl: '', episodes: [], seasonMeta: [],
+  moodTags: '', bunnyVideoId: '', subtitleUrl: '', chaptersText: '', episodes: [], seasonMeta: [],
+}
+
+// Under a chapter textarea: how many chapters were read, or which lines weren't.
+function ChapterHint({ text }) {
+  if (!text?.trim()) return null
+  const { chapters, badLines } = parseChapterText(text)
+  return (
+    <span className={badLines.length ? styles.chapterHintBad : styles.chapterHint} role={badLines.length ? 'alert' : undefined}>
+      {badLines.length
+        ? `Line ${badLines.join(', ')} needs a time and a title, like "5:24 The ledger".`
+        : `${chapters.length} chapter${chapters.length === 1 ? '' : 's'}${chapters.length === 1 ? ' — add at least two to show them on the timeline' : ''}`}
+    </span>
+  )
 }
 
 // seasons (nested) <-> episodes (flat, with seasonNumber) — the edit modal's
@@ -543,6 +562,8 @@ function flattenSeasons(seasons = []) {
       duration:     ep.duration || '',
       bunnyVideoId: ep.bunnyVideoId || '',
       subtitleUrl:  ep.subtitleUrl || '',
+      subtitles:    Array.isArray(ep.subtitles) ? ep.subtitles : [],
+      chaptersText: formatChapterText(ep.chapters),
       viewCount:    ep.viewCount || 0,
     }))
   )
@@ -567,6 +588,8 @@ function regroupEpisodes(episodes, seasonMeta = []) {
         duration:     ep.duration.trim(),
         bunnyVideoId: ep.bunnyVideoId?.trim() || '',
         subtitleUrl:  ep.subtitleUrl?.trim() || '',
+        subtitles:    Array.isArray(ep.subtitles) ? ep.subtitles : [],   // extra languages, kept as-is
+        chapters:     parseChapterText(ep.chaptersText).chapters,
         viewCount:    ep.viewCount || 0,
       })),
     }))
@@ -722,12 +745,14 @@ export default function Admin() {
   const [bulkBusy, setBulkBusy]             = useState(false)
   // Drag-to-reorder state for episode rows in the edit modal
   const [dragEpIdx, setDragEpIdx]           = useState(null)
+  const [chaptersOpenIdx, setChaptersOpenIdx] = useState(null)   // episode row whose chapter editor is open
   const [mapCollectionId, setMapCollectionId] = useState('')
   const [mapVideoId, setMapVideoId]           = useState('')
   const [mapContentId, setMapContentId]       = useState('')
   const [mapVideoError, setMapVideoError]     = useState('')
   const [file, setFile]                       = useState(null)
   const [subtitleFile, setSubtitleFile]       = useState(null)
+  const [subtitleLang, setSubtitleLang]       = useState('')   // '' = primary track in the title's own language
   const subtitleInputRef                      = useRef(null)
   const [busy, setBusy]                       = useState(false)
   const [notice, setNotice]                   = useState('')
@@ -740,6 +765,7 @@ export default function Admin() {
 
   // ── Payment provider ──────────────────────────────────────────────────────
   const [paymentConfig, setPaymentConfig]   = useState(null)
+  const [paymentConfigFailed, setPaymentConfigFailed] = useState(false)
   const [paymentBusy, setPaymentBusy]       = useState(false)
   const [copiedWebhook, setCopiedWebhook]   = useState(null)
   const [showLiveConfirm, setShowLiveConfirm] = useState(false)
@@ -819,6 +845,7 @@ export default function Admin() {
   const [editNotice, setEditNotice]   = useState('')
   const [editError, setEditError]     = useState('')
   const [contentSearch, setContentSearch]           = useState('')
+  const [contentShown, setContentShown]             = useState(40)   // render in pages: a big library would otherwise mount thousands of rows
   const [contentTypeFilter, setContentTypeFilter]   = useState('all')
   const [contentStatusFilter, setContentStatusFilter] = useState('all')
   const [showDeleted, setShowDeleted]               = useState(false)
@@ -874,14 +901,14 @@ export default function Admin() {
       listAdminContent(),
       listUploadJobs(40).catch(() => []),
       listBunnyCollections().catch(() => []),
-      getPaymentConfig().catch(() => null),
+      getPaymentConfig().catch(() => { setPaymentConfigFailed(true); return null }),
     ])
     setCollections(collectionData)
     setContentItems(contentData)
     setJobs(jobData)
     setJobsLastRefreshed(new Date())
     setBunnyCollections(bunnyCollectionData)
-    if (paymentData) setPaymentConfig(paymentData)
+    if (paymentData) { setPaymentConfig(paymentData); setPaymentConfigFailed(false) }
     checkTransitions(jobData)
   }
 
@@ -1133,6 +1160,19 @@ export default function Admin() {
     () => jobs.some((j) => ['uploading', 'processing', 'queued'].includes(j.status)),
     [jobs]
   )
+  useUnloadGuard(adminAllowed && jobs.some((j) => j.status === 'uploading'))
+
+  // Escape closes the top-most open popup — same effect as clicking outside it
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return
+      const open = document.querySelectorAll('[class*="modalBackdrop"]')
+      if (open.length) open[open.length - 1].click()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
+
   useEffect(() => {
     if (!adminAllowed || !hasInProgressJobs) return
     const timer = setInterval(() => { loadDataRef.current().catch(() => {}) }, 5000)
@@ -1301,8 +1341,9 @@ export default function Admin() {
     )
     try {
       await updateAdminContent(item._id, { isPremium: !item.isPremium })
-    } catch {
-      // Revert on failure
+    } catch (e) {
+      // Revert on failure, and say so — otherwise the switch just snaps back unexplained
+      showToast({ type:'error', message: e?.message || 'Could not change premium status' })
       setContentItems((prev) =>
         prev.map((c) => c._id === item._id ? { ...c, isPremium: item.isPremium } : c)
       )
@@ -1395,6 +1436,7 @@ export default function Admin() {
         contentWarnings: full.contentWarnings  || '',
         moodTags:        (full.moodTags        || []).join(', '),
         subtitleUrl:     full.subtitleUrl       || '',
+        chaptersText:    formatChapterText(full.chapters),
         episodes:        flattenSeasons(full.seasons),
         seasonMeta:      (full.seasons || []).map((s) => ({ number: s.number, title: s.title || '' })),
       })
@@ -1419,7 +1461,17 @@ export default function Admin() {
 
   const handleEditSave = async (e) => {
     e.preventDefault()
-    setEditNotice(''); setEditError(''); setEditBusy(true)
+    setEditNotice(''); setEditError('')
+    const episodic = editForm.type === 'Series' || editForm.type === 'Serial Drama'
+    const chapterProblem = episodic
+      ? editForm.episodes.map((ep) => ({ ep, bad: parseChapterText(ep.chaptersText).badLines })).find((x) => x.bad.length)
+      : (() => { const bad = parseChapterText(editForm.chaptersText).badLines; return bad.length ? { ep: null, bad } : null })()
+    if (chapterProblem) {
+      const where = chapterProblem.ep ? ` for episode ${chapterProblem.ep.number}` : ''
+      setEditError(`Chapters${where}: line ${chapterProblem.bad.join(', ')} needs a time and a title, like "5:24 The ledger".`)
+      return
+    }
+    setEditBusy(true)
     try {
       const payload = {
         title:           editForm.title.trim(),
@@ -1444,6 +1496,7 @@ export default function Admin() {
         contentWarnings: editForm.contentWarnings.trim(),
         moodTags:        editForm.moodTags.split(',').map((s) => s.trim()).filter(Boolean),
         subtitleUrl:     editForm.subtitleUrl.trim(),
+        chapters:        episodic ? [] : parseChapterText(editForm.chaptersText).chapters,
         seasons:         (editForm.type === 'Series' || editForm.type === 'Serial Drama')
           ? regroupEpisodes(editForm.episodes, editForm.seasonMeta)
           : [],
@@ -1557,22 +1610,22 @@ export default function Admin() {
     try {
       const data = await listAdminReels({ status: 'all', limit: 100 })
       setAdminReels(data.items || [])
-    } catch { setAdminReels([]) }
+    } catch (e) { setAdminReels([]); showToast({ type:'error', message: e?.message || 'Could not load reels' }) }
     finally { setReelsLoading(false) }
   }
 
   const loadCreatorApplications = async (status = appStatusFilter) => {
     try {
       const data = await listCreatorApplications({ status })
-      setCreatorApplications(data)
-    } catch { /* non-critical */ }
+      setCreatorApplications(Array.isArray(data) ? data : (data?.items ?? []))
+    } catch (e) { showToast({ type:'error', message: e?.message || 'Could not load creator applications' }) }
   }
 
   const loadSubmissions = async (status = subStatusFilter) => {
     try {
       const data = await listAdminSubmissions({ status })
-      setSubmissions(data)
-    } catch { /* non-critical */ }
+      setSubmissions(Array.isArray(data) ? data : (data?.items ?? []))
+    } catch (e) { showToast({ type:'error', message: e?.message || 'Could not load submissions' }) }
   }
 
   // ── Creator Hub handlers ──────────────────────────────────────────────────
@@ -1744,7 +1797,7 @@ export default function Admin() {
     try {
       const data = await listAdminShelves()
       setShelves(data)
-    } catch { /* non-critical */ }
+    } catch (e) { showToast({ type:'error', message: e?.message || 'Could not load shelves' }) }
     finally { setShelvesLoading(false) }
   }
 
@@ -1809,15 +1862,21 @@ export default function Admin() {
     }
   }
 
-  const handleShelfDrop = async (toIdx) => {
+  const handleShelfDrop = (toIdx) => {
     setDragOverShelfIdx(null)
-    if (dragShelfIdx === null || dragShelfIdx === toIdx) { setDragShelfIdx(null); return }
+    const from = dragShelfIdx
+    setDragShelfIdx(null)
+    if (from === null || from === toIdx) return
+    return moveShelf(from, toIdx)
+  }
+
+  const moveShelf = async (fromIdx, toIdx) => {
+    if (toIdx < 0 || toIdx >= shelves.length) return
     const previous = [...shelves]
     const reordered = [...shelves]
-    const [moved] = reordered.splice(dragShelfIdx, 1)
+    const [moved] = reordered.splice(fromIdx, 1)
     reordered.splice(toIdx, 0, moved)
     setShelves(reordered)
-    setDragShelfIdx(null)
     try {
       await reorderAdminShelves(reordered.map((s, i) => ({ id: s._id, displayOrder: i })))
       showToast({ type: 'success', message: 'Shelf order saved.' })
@@ -2064,6 +2123,7 @@ export default function Admin() {
     setNotice(''); setError(''); setBusy(true)
     const fileToUpload = file
     const subtitleToUpload = subtitleFile
+    const subtitleLangToSet = subtitleLang
     const subtitleTargetId = selectedContentId
     const subtitleSeasonNumber  = isSeries ? Number(seasonNumber)  : null
     const subtitleEpisodeNumber = isSeries ? Number(episodeNumber) : null
@@ -2099,6 +2159,7 @@ export default function Admin() {
         attachSubtitle(subtitleTargetId, subtitleToUpload, {
           seasonNumber:  subtitleSeasonNumber,
           episodeNumber: subtitleEpisodeNumber,
+          lang:          subtitleLangToSet,
         })
       }
     } catch (err) {
@@ -2109,10 +2170,10 @@ export default function Admin() {
 
   // Subtitle files are tiny text, so this skips the activeUploads progress
   // pipeline entirely: upload straight to Cloudinary, then a single PATCH.
-  async function attachSubtitle(contentId, file, { seasonNumber, episodeNumber } = {}) {
+  async function attachSubtitle(contentId, file, { seasonNumber, episodeNumber, lang = '' } = {}) {
     try {
       const url = await uploadToCloudinary(file, { folder: 'dhara/subtitles', resourceType: 'raw' })
-      await setContentSubtitle(contentId, { subtitleUrl: url, seasonNumber, episodeNumber })
+      await setContentSubtitle(contentId, { subtitleUrl: url, seasonNumber, episodeNumber, ...(lang ? { lang } : {}) })
       showToast({ type: 'success', message: 'Subtitle attached.' })
       loadData()
     } catch (err) {
@@ -2363,6 +2424,8 @@ export default function Admin() {
             {activeTab === 'archive'  && 'Find and import public-domain titles from the Internet Archive'}
             {activeTab === 'uploads'  && 'Upload and map video files'}
             {activeTab === 'payments' && 'Configure payment infrastructure'}
+            {activeTab === 'users'    && 'Find a customer, check their payments, add or end access'}
+            {activeTab === 'business' && 'Revenue, growth and engagement at a glance'}
             {activeTab === 'creators' && 'Review creator applications, content submissions and reels'}
             {activeTab === 'revenue'  && 'Calculate monthly earnings and process creator payouts'}
           </p>
@@ -2425,7 +2488,7 @@ export default function Admin() {
                 className={styles.librarySearch}
                 placeholder="Search title or type…"
                 value={contentSearch}
-                onChange={(e) => setContentSearch(e.target.value)}
+                onChange={(e) => { setContentSearch(e.target.value); setContentShown(40) }}
               />
               <button
                 className={`${styles.primaryBtn} ${styles.libraryNewBtn}`}
@@ -2514,11 +2577,12 @@ export default function Admin() {
               <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} />
               Deleted{deletedItems.length > 0 ? ` · ${deletedItems.length}` : ''}
             </label>
+            <span className={styles.libraryCount}>{filteredContent.length} title{filteredContent.length === 1 ? '' : 's'}</span>
           </div>
 
           <div className={styles.libraryList}>
             {filteredContent.length === 0 && !showDeleted && <p className={styles.empty}>No content found.</p>}
-            {filteredContent.map((item) => {
+            {filteredContent.slice(0, contentShown).map((item) => {
               const isProcessing = processingContentIds.has(item._id)
               const hasVideo     = Boolean(item.bunnyVideoId)
               const canPublish   = hasVideo && !isProcessing
@@ -2588,10 +2652,11 @@ export default function Admin() {
                       className={`${styles.proToggleBtn} ${item.isPremium ? styles.proToggleBtnOn : ''}`}
                       onClick={() => handleTogglePremium(item)}
                       disabled={togglingPremium === item._id}
-                      title={item.isPremium ? 'Click to make Free' : 'Click to make Premium'}
+                      title={item.isPremium ? 'Premium: only subscribers can watch. Click to make it free.' : 'Free: anyone can watch. Click to make it Premium.'}
+                      aria-pressed={Boolean(item.isPremium)}
                     >
                       <Crown size={11} />
-                      {item.isPremium ? 'Free' : 'Premium'}
+                      {item.isPremium ? 'Premium' : 'Free'}
                     </button>
                     <button
                       className={styles.editBtn}
@@ -2620,6 +2685,11 @@ export default function Admin() {
                 </div>
               )
             })}
+            {filteredContent.length > contentShown && (
+              <button className={styles.showMoreBtn} onClick={() => setContentShown((n) => n + 40)}>
+                Show more ({filteredContent.length - contentShown} left)
+              </button>
+            )}
 
             {/* Deleted content section */}
             {showDeleted && (
@@ -3369,6 +3439,17 @@ export default function Admin() {
                           onChange={(e) => handleSubtitleFileChange(e.target.files?.[0] || null)}
                         />
                       </div>
+                      {subtitleFile && (
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, fontSize: 12 }}>
+                          Subtitle language
+                          <select value={subtitleLang} onChange={(e) => setSubtitleLang(e.target.value)} className={styles.input} style={{ width: 'auto', padding: '4px 8px' }}>
+                            <option value="">Same as audio (primary)</option>
+                            <option value="en">English</option>
+                            <option value="bn">Bengali</option>
+                            <option value="hi">Hindi</option>
+                          </select>
+                        </label>
+                      )}
                     </div>
                   ) : (
                     <p style={{ fontSize: 11, color: 'var(--color-text-dim)', margin: '10px 0 0' }}>
@@ -3758,10 +3839,17 @@ export default function Admin() {
                 </div>
                 {shelf.tagline && <p className={styles.shelfTagline}>{shelf.tagline}</p>}
                 <p className={styles.shelfMeta}>{(shelf.contentIds || []).length} item{(shelf.contentIds || []).length !== 1 ? 's' : ''}</p>
+                {shelf.isActive && (shelf.contentIds || []).length === 0 && (
+                  <p className={styles.shelfWarn}>Empty: add titles before this row is useful on the home page.</p>
+                )}
               </div>
 
-              {/* Drag handle */}
-              <GripVertical size={14} className={styles.epDragHandle} title="Drag to reorder" />
+              {/* Drag handle (mouse) and arrows (touch and keyboard) */}
+              <div className={styles.shelfMoveCol}>
+                <GripVertical size={14} className={styles.epDragHandle} title="Drag to reorder" />
+                <button className={styles.shelfMoveBtn} aria-label={`Move ${shelf.name || 'shelf'} up`} disabled={idx === 0} onClick={() => moveShelf(idx, idx - 1)}><ChevronUp size={14} /></button>
+                <button className={styles.shelfMoveBtn} aria-label={`Move ${shelf.name || 'shelf'} down`} disabled={idx === shelves.length - 1} onClick={() => moveShelf(idx, idx + 1)}><ChevronDown size={14} /></button>
+              </div>
 
               {/* Actions */}
               <div className={styles.libraryActions}>
@@ -3910,11 +3998,23 @@ export default function Admin() {
 
       {activeTab === 'payments' && !paymentConfig && (
         <div className={styles.paymentsPanel}>
-          <p className={styles.empty}>Loading payment config…</p>
+          {paymentConfigFailed ? (
+            <>
+              <p className={styles.empty}>Couldn't load the payment configuration.</p>
+              <button className={styles.primaryBtn} onClick={() => { setPaymentConfigFailed(false); loadData().catch(() => setPaymentConfigFailed(true)) }}>
+                Try again
+              </button>
+            </>
+          ) : (
+            <p className={styles.empty}>Loading payment config…</p>
+          )}
         </div>
       )}
 
       {/* ── CREATOR HUB TAB ──────────────────────────────────────────────── */}
+      {activeTab === 'users' && adminAllowed && <UsersTab showToast={showToast} />}
+      {activeTab === 'business' && adminAllowed && <BusinessTab showToast={showToast} />}
+
       {activeTab === 'creators' && (
         <div className={styles.paymentsPanel}>
 
@@ -4415,7 +4515,7 @@ export default function Admin() {
                 <div style={{ display: 'flex', gap: 8, marginTop: 16, justifyContent: 'flex-end' }}>
                   <button className={styles.ghostBtn} onClick={() => setReelRejectModal(null)}>Cancel</button>
                   <button className={styles.dangerBtn} disabled={!reelRejectReason.trim() || reelBusy}
-                    onClick={async () => { setReelBusy(true); try { await rejectAdminReel(reelRejectModal._id, reelRejectReason.trim()); setReelRejectModal(null); loadAdminReels() } catch(e) { alert(e?.message) } setReelBusy(false) }}>
+                    onClick={async () => { setReelBusy(true); try { await rejectAdminReel(reelRejectModal._id, reelRejectReason.trim()); setReelRejectModal(null); loadAdminReels() } catch(e) { showToast({ type:'error', message: e?.message || 'Could not reject the reel' }) } setReelBusy(false) }}>
                     <XCircle size={13} /> Confirm Reject
                   </button>
                 </div>
@@ -4610,6 +4710,20 @@ export default function Admin() {
                     </label>
                   )}
 
+                  {editForm.type !== 'Series' && editForm.type !== 'Serial Drama' && (
+                    <label className={`${styles.label} ${styles.spanFull}`}>
+                      <span>Chapters <span className={styles.labelHint}>(optional — one per line, shown on the player's timeline)</span></span>
+                      <textarea
+                        className={`${styles.input} ${styles.textarea}`}
+                        value={editForm.chaptersText}
+                        onChange={ef('chaptersText')}
+                        rows={4}
+                        placeholder={'0:00 Opening\n12:40 The wedding\n1:02:15 Finale'}
+                      />
+                      <ChapterHint text={editForm.chaptersText} />
+                    </label>
+                  )}
+
                   <label className={`${styles.label} ${styles.spanFull}`}>
                     Synopsis / Description
                     <textarea className={`${styles.input} ${styles.textarea}`} value={editForm.desc} onChange={ef('desc')} rows={4} placeholder="গল্পের সারসংক্ষেপ লিখুন…" />
@@ -4644,7 +4758,7 @@ export default function Admin() {
                               : 1
                             setEditForm((prev) => ({
                               ...prev,
-                              episodes: [...prev.episodes, { seasonNumber, number: next, title: '', desc: '', duration: '', bunnyVideoId: '', subtitleUrl: '', viewCount: 0 }],
+                              episodes: [...prev.episodes, { seasonNumber, number: next, title: '', desc: '', duration: '', bunnyVideoId: '', subtitleUrl: '', chaptersText: '', viewCount: 0 }],
                             }))
                           }}
                         >
@@ -4657,8 +4771,8 @@ export default function Admin() {
                       )}
 
                       {editForm.episodes.map((ep, idx) => (
+                        <div key={idx} className={styles.episodeBlock}>
                         <div
-                          key={idx}
                           className={`${styles.episodeRow} ${dragEpIdx === idx ? styles.episodeRowDragging : ''}`}
                           draggable
                           onDragStart={() => setDragEpIdx(idx)}
@@ -4715,6 +4829,16 @@ export default function Admin() {
                           />
                           <button
                             type="button"
+                            className={`${styles.epChaptersBtn} ${ep.chaptersText?.trim() ? styles.epChaptersBtnSet : ''}`}
+                            onClick={() => setChaptersOpenIdx((o) => (o === idx ? null : idx))}
+                            aria-label={`Chapters for episode ${ep.number}`}
+                            aria-expanded={chaptersOpenIdx === idx}
+                            title="Chapters"
+                          >
+                            <ListOrdered size={13} />
+                          </button>
+                          <button
+                            type="button"
                             className={styles.epDeleteBtn}
                             onClick={() => setEditForm((prev) => ({
                               ...prev,
@@ -4724,6 +4848,23 @@ export default function Admin() {
                           >
                             <Trash2 size={13} />
                           </button>
+                        </div>
+                        {chaptersOpenIdx === idx && (
+                          <label className={styles.epChaptersEditor}>
+                            <span>Chapters for episode {ep.number} <span className={styles.labelHint}>(one per line — time, then title)</span></span>
+                            <textarea
+                              className={`${styles.input} ${styles.textarea}`}
+                              value={ep.chaptersText || ''}
+                              onChange={(e) => setEditForm((prev) => ({
+                                ...prev,
+                                episodes: prev.episodes.map((x, i) => i === idx ? { ...x, chaptersText: e.target.value } : x),
+                              }))}
+                              rows={4}
+                              placeholder={'0:00 Monsoon\n5:24 The ledger\n27:27 Confession'}
+                            />
+                            <ChapterHint text={ep.chaptersText} />
+                          </label>
+                        )}
                         </div>
                       ))}
                     </div>
@@ -4830,7 +4971,7 @@ export default function Admin() {
                     await rejectAdminReel(reelRejectModal._id, reelRejectReason.trim())
                     setReelRejectModal(null)
                     loadAdminReels()
-                  } catch (e) { alert(e?.message || 'Failed') }
+                  } catch (e) { showToast({ type:'error', message: e?.message || 'Failed' }) }
                   setReelBusy(false)
                 }}
               >

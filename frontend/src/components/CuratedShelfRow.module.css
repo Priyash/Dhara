@@ -7,7 +7,7 @@
 .shelf::before {
   content: '';
   position: absolute;
-  inset: -40px -60px;
+  inset: -40px 0; /* no horizontal bleed: -60px widened the whole page on phones */
   background: radial-gradient(ellipse at 20% 50%, var(--shelf-accent, #db2777) 0%, transparent 65%);
   opacity: 0.06;
   pointer-events: none;

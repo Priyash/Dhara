@@ -1,11 +1,53 @@
-import { useRef, useState, useEffect, useCallback } from 'react'
+import { useRef, useState, useEffect, useCallback, useMemo } from 'react'
 import Hls from 'hls.js'
 import {
   Play, Pause, Volume2, VolumeX, Maximize, Minimize,
-  SkipBack, SkipForward, Settings, Loader2, RotateCcw, PictureInPicture2,
-  Airplay, ArrowLeft, Captions, MonitorPlay, ChevronRight, Check,
+  SkipForward, Settings, Loader2, RotateCcw, PictureInPicture2,
+  Airplay, ArrowLeft, Captions, MonitorPlay, ChevronRight, Check, ListVideo, Lock,
 } from 'lucide-react'
 import styles from './VideoPlayer.module.css'
+import { applyQualityCap, DATA_SAVER_HEIGHT } from './player/quality'
+import { usePlayerPrefs, CAPTION_SIZES } from './player/usePlayerPrefs'
+import EpisodesDrawer from './player/EpisodesDrawer'
+import UpNextPill from './player/UpNextPill'
+import { useMediaQuery } from '../hooks/useMediaQuery'
+import { usableChapters, chapterIndexAt } from '../utils/chapters'
+
+// Phone held sideways: the player fills the screen, like full screen.
+const LANDSCAPE_PHONE = '(orientation: landscape) and (max-height: 500px)'
+// A pause shorter than this (checking a line, answering the door) keeps the
+// picture clear; after it, the pause screen fades in.
+const PAUSE_SCREEN_DELAY_MS = 1800
+
+/** Circular arrow with "10" inside — rewind / forward 10 seconds. */
+function Seek10Icon({ forward = false, size = 22 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {forward
+        ? <><path d="M20 12a8 8 0 1 1-2.4-5.7" /><path d="M20 4v4.5h-4.5" /></>
+        : <><path d="M4 12a8 8 0 1 0 2.4-5.7" /><path d="M4 4v4.5h4.5" /></>}
+      <text x="12" y="15.5" textAnchor="middle" fontSize="7" fontWeight="700" fill="currentColor" stroke="none">10</text>
+    </svg>
+  )
+}
+
+/** Icon with a short word under it — the labelled buttons in the control deck. */
+function DeckButton({ icon, label, ariaLabel, active = false, className = '', ...rest }) {
+  return (
+    <button
+      type="button"
+      className={`${styles.labelBtn} ${active ? styles.labelBtnOn : ''} ${className}`}
+      aria-label={ariaLabel || label}
+      {...rest}
+    >
+      {icon}
+      <span className={styles.labelText} aria-hidden="true">{label}</span>
+    </button>
+  )
+}
+
+const COUNTDOWN_SECS = 8
+const CAPTION_SCALE = { s: 0.8, m: 1, l: 1.3 }
 
 function formatTime(secs) {
   if (!isFinite(secs) || secs < 0) return '0:00'
@@ -15,14 +57,6 @@ function formatTime(secs) {
   return h > 0 ? `${h}:${m.toString().padStart(2, '0')}:${s}` : `${m}:${s}`
 }
 
-function formatRemaining(secs) {
-  if (!isFinite(secs) || secs <= 0) return ''
-  const h = Math.floor(secs / 3600)
-  const m = Math.floor((secs % 3600) / 60)
-  if (h > 0) return `${h}h ${m}m left`
-  if (m > 0) return `${m}m left`
-  return `${Math.floor(secs)}s left`
-}
 
 function gcd(a, b) { return b ? gcd(b, a % b) : a }
 
@@ -112,7 +146,12 @@ const WATERMARK_POSITIONS = [
   { bottom: '22%', left: '50%', transform: 'translateX(-50%)' },
 ]
 
-export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storageKey, maxQualityHeight = null, onPlayingChange, onBack, nextEp, onNextEp, introStart, introEnd, subtitleUrl, isLive, theaterMode, onTheaterToggle, onVideoEnded, watermarkText, fillContainer = false }) {
+/**
+ * @param {{ lang: string, label: string, url: string }[]} [subtitleTracks]  One WebVTT track per language
+ * @param {string} [subtitleUrl]  Legacy single track; used when subtitleTracks is not given
+ * @param {object[]} [episodes]   Episodes for the fullscreen drawer ({ number, title, duration, thumbUrl, progress })
+ */
+export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storageKey, maxQualityHeight = null, onPlayingChange, onBack, nextEp, onNextEp, introStart, introEnd, subtitleUrl, subtitleTracks, episodes = null, activeEpisodeIndex = 0, onSelectEpisode = null, isLive, theaterMode, onTheaterToggle, onVideoEnded, watermarkText, fillContainer = false, chapters = null, compactControls = false, onShowEpisodes = null, pauseInfo = null }) {
   const videoRef    = useRef(null)
   const containerRef= useRef(null)
   const progressRef = useRef(null)
@@ -143,6 +182,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
   const [volume,           setVolume]           = useState(1)
   const [muted,            setMuted]            = useState(false)
   const [fullscreen,       setFullscreen]       = useState(false)
+  const landscapePhone = useMediaQuery(LANDSCAPE_PHONE)
   const [buffered,         setBuffered]         = useState(0)
   const [buffering,        setBuffering]        = useState(false)
   const [showSettings,     setShowSettings]     = useState(false)
@@ -180,7 +220,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
 
   // ── "Up next" countdown ─────────────────────────────────────────────────────
   const [showCountdown,  setShowCountdown]  = useState(false)
-  const [countdownSecs,  setCountdownSecs]  = useState(10)
+  const [countdownSecs,  setCountdownSecs]  = useState(COUNTDOWN_SECS)
   const countdownTimerRef = useRef(null)
 
   // ── Volume fade-in on first play ────────────────────────────────────────────
@@ -193,6 +233,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
 
   // ── Double-click / double-tap detection ────────────────────────────────────
   const clickTimerRef = useRef(null)
+  const lastTouchEndAtRef = useRef(0)
   const tapCountRef   = useRef(0)
   const tapTimerRef   = useRef(null)
 
@@ -211,6 +252,12 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
   // ── showHint ref (avoids adding showHint to attachHlsSource deps) ───────────
   const showHintRef = useRef(null)
 
+  // ── Plan quality cap ref. attachHlsSource is memoised, so reading the prop
+  //    directly would freeze whatever value it had on first render (null while
+  //    the stream URL is still loading) and the cap would never apply. ─────────
+  const maxQualityHeightRef = useRef(maxQualityHeight)
+  maxQualityHeightRef.current = maxQualityHeight
+
   // ── Quality switch toast helpers ─────────────────────────────────────────────
   const prevQualityHeightRef = useRef(null)
 
@@ -218,7 +265,42 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
   const [showSkipIntro, setShowSkipIntro] = useState(false)
 
   // ── Subtitles / CC ───────────────────────────────────────────────────────────
-  const [subtitlesEnabled, setSubtitlesEnabled] = useState(false)
+  // ── Viewer prefs: subtitle language, caption size, data saver ─────────────
+  const [prefs, setPref] = usePlayerPrefs()
+  const tracks = subtitleTracks ?? (subtitleUrl ? [{ lang: 'und', label: 'On', url: subtitleUrl }] : [])
+  const hasSubs = tracks.length > 0
+  // null = off. Follows the viewer's saved language when this title has it.
+  const [activeSubLang, setActiveSubLang] = useState(null)
+  const trackKey = tracks.map((t) => `${t.lang}:${t.url}`).join('|')
+  useEffect(() => {
+    setActiveSubLang(tracks.some((t) => t.lang === prefs.subtitleLang) ? prefs.subtitleLang : null)
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run per track set, not per render
+  }, [trackKey])
+  const subtitlesEnabled = activeSubLang !== null
+  const chooseSubtitles = useCallback((lang) => {
+    setActiveSubLang(lang)
+    setPref('subtitleLang', lang)
+  }, [setPref])
+  const activeSubLabel = tracks.find((t) => t.lang === activeSubLang)?.label ?? 'Off'
+  const dataSaverRef = useRef(prefs.dataSaver)
+  dataSaverRef.current = prefs.dataSaver
+
+  // ── Fullscreen episode drawer + "next episode" pill ───────────────────────
+  const [showEpisodes, setShowEpisodes] = useState(false)
+  const [upNextDismissed, setUpNextDismissed] = useState(false)
+
+  // ── "Resumed at 12:30 · Start over" chip (non-blocking) ───────────────────
+  const [resumedAt, setResumedAt] = useState(null)
+  // Pause screen: only after the video has played, once a pause has lasted a moment
+  const [hasPlayed,       setHasPlayed]       = useState(false)
+  const [hasEnded,        setHasEnded]        = useState(false)
+  const [pauseScreenDue,  setPauseScreenDue]  = useState(false)
+  const pauseResumeRef = useRef(null)
+  useEffect(() => {
+    if (resumedAt == null) return undefined
+    const t = setTimeout(() => setResumedAt(null), 10_000)
+    return () => clearTimeout(t)
+  }, [resumedAt])
 
   // ── Debug stats overlay ──────────────────────────────────────────────────────
   const [showStats, setShowStats] = useState(false)
@@ -261,6 +343,12 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
   const progress  = duration ? (currentTime / duration) * 100 : 0
   const bufferPct = duration ? (buffered  / duration) * 100 : 0
   const remaining = duration - currentTime
+
+  // Named chapters (when the title has them): markers on the timeline and the
+  // name of the chapter that is playing.
+  const chapterList    = useMemo(() => usableChapters(chapters, duration), [chapters, duration])
+  const chapterIdx     = chapterIndexAt(chapterList, currentTime)
+  const currentChapter = chapterIdx >= 0 ? chapterList[chapterIdx] : null
 
   const STORAGE_KEY = storageKey ? `dhara_progress_${storageKey}` : null
 
@@ -379,7 +467,10 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
     if (!v) return
     if (STORAGE_KEY && !didSeek.current) {
       const saved = parseFloat(localStorage.getItem(STORAGE_KEY) || '0')
-      if (saved > 5 && isFinite(saved)) v.currentTime = saved
+      if (saved > 5 && isFinite(saved)) {
+        v.currentTime = saved
+        if (saved >= 30) setResumedAt(saved)
+      }
       didSeek.current = true
     }
     // Autoplay may be blocked until the user interacts — that's expected, so only
@@ -423,26 +514,18 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
 
     hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
       const levels = data.levels || []
+      const maxQualityHeight = maxQualityHeightRef.current
 
-      // Apply plan quality cap: find the highest allowed level index
-      if (maxQualityHeight !== null && levels.length > 0) {
-        const capIdx = levels.reduce((best, l, i) => {
-          return (l.height ?? 0) <= maxQualityHeight ? i : best
-        }, -1)
-        hls.autoLevelCapping = capIdx >= 0 ? capIdx : 0
-      }
-
-      // Only expose capped levels in the quality picker
-      const visibleLevels = maxQualityHeight !== null
-        ? levels.filter((l) => (l.height ?? 0) <= maxQualityHeight)
-        : levels
-      setQualityOptions(visibleLevels.map((l, i) => ({ value: String(levels.indexOf(l)), label: qualityLabel(l) })))
-      setQualityValue('auto')
+      // Apply plan quality cap (and Data saver) and expose only the allowed levels in the picker
+      const dataSaver = dataSaverRef.current
+      const visibleLevels = applyQualityCap(hls, levels, maxQualityHeight, { dataSaver })
+      setQualityOptions(visibleLevels.map((l) => ({ value: String(levels.indexOf(l)), label: qualityLabel(l) })))
+      setQualityValue(dataSaver ? 'saver' : 'auto')
       setActiveQualityLabel(visibleLevels.length ? `Auto · ${visibleLevels.length} levels` : 'Auto')
 
-      // Restore saved quality preference
+      // Restore saved quality preference (Data saver wins over a saved manual pick)
       const savedHeight = parseInt(localStorage.getItem('dhara_quality') || '0')
-      if (savedHeight > 0 && (maxQualityHeight === null || savedHeight <= maxQualityHeight)) {
+      if (!dataSaver && savedHeight > 0 && (maxQualityHeight === null || savedHeight <= maxQualityHeight)) {
         const targetIdx = levels.findIndex((l) => l.height === savedHeight)
         if (targetIdx >= 0) {
           hls.currentLevel = targetIdx
@@ -549,16 +632,29 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
     return attachNativeSource(v, src)
   }, [src, mp4FallbackUrl, cleanupHls, attachHlsSource, attachNativeSource])
 
+  // Re-apply the plan cap if it changes while a stream is attached (e.g. the
+  // cap arrives after the manifest, or the user's plan changes mid-session).
+  useEffect(() => {
+    const hls = hlsRef.current
+    if (!hls || !hls.levels?.length) return
+    const levels = hls.levels
+    const visibleLevels = applyQualityCap(hls, levels, maxQualityHeight, { dataSaver: prefs.dataSaver })
+    setQualityOptions(visibleLevels.map((l) => ({ value: String(levels.indexOf(l)), label: qualityLabel(l) })))
+  }, [maxQualityHeight, prefs.dataSaver])
+
   // Clear all thumbnail caches when src changes
   useEffect(() => {
     imgCacheRef.current.clear()
     clearFrameCache(frameCacheRef.current)
   }, [src])
 
-  // Load src into the hidden thumbnail video (crossOrigin allows canvas capture)
+  // Load src into the hidden thumbnail video (crossOrigin allows canvas capture).
+  // Deferred until the user first hovers/touches the progress bar: starting it on
+  // mount meant every viewer downloaded a second copy of the stream (extra CDN
+  // bandwidth) whether or not they ever scrubbed.
   useEffect(() => {
     const tv = thumbVideoRef.current
-    if (!tv || !src) return
+    if (!tv || !src || !progressTouched) return
     if (thumbHlsRef.current) { thumbHlsRef.current.destroy(); thumbHlsRef.current = null }
 
     if (isHlsSource(src) && Hls.isSupported()) {
@@ -579,7 +675,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
       tv.src = src
     }
     return () => { if (thumbHlsRef.current) { thumbHlsRef.current.destroy(); thumbHlsRef.current = null } }
-  }, [src])
+  }, [src, progressTouched])
 
   useEffect(() => {
     if (playing) {
@@ -1019,6 +1115,18 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
     if (videoRef.current) videoRef.current.volume = val
   }
 
+  // CC button / C key: off ↔ the last language used (or the first track)
+  const toggleSubtitles = () => {
+    if (!hasSubs) return
+    const next = subtitlesEnabled
+      ? null
+      : (tracks.find((t) => t.lang === prefs.subtitleLang) ?? tracks[0]).lang
+    chooseSubtitles(next)
+    showHintRef.current?.(next ? `Subtitles: ${tracks.find((t) => t.lang === next)?.label}` : 'Subtitles off')
+  }
+  const toggleSubsRef = useRef(null)
+  toggleSubsRef.current = toggleSubtitles
+
   const toggleMute = () => {
     const v = videoRef.current
     if (!v) return
@@ -1056,9 +1164,13 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
 
   const handleQualityChange = (val) => {
     setQualityValue(val)
+    setPref('dataSaver', val === 'saver')
     if (hlsRef.current) {
-      hlsRef.current.currentLevel = val === 'auto' ? -1 : Number(val)
-      if (val === 'auto') {
+      hlsRef.current.currentLevel = val === 'auto' || val === 'saver' ? -1 : Number(val)
+      if (val === 'saver') {
+        setActiveQualityLabel(`Data saver · up to ${DATA_SAVER_HEIGHT}p`)
+        localStorage.removeItem('dhara_quality')
+      } else if (val === 'auto') {
         setActiveQualityLabel('Auto')
         localStorage.removeItem('dhara_quality')
       } else {
@@ -1085,14 +1197,18 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
 
   const handleEnded = () => {
     setPlaying(false)
+    setHasEnded(true)
     onPlayingChange?.(false)
     clearBuffering()
     if (STORAGE_KEY) {
       localStorage.removeItem(STORAGE_KEY)
       localStorage.removeItem(`${STORAGE_KEY}_dur`)
     }
-    if (nextEp && onNextEp) {
-      setCountdownSecs(10)
+    if (nextEp && onNextEp && nextEp.locked) {
+      // Next episode needs a subscription: offer it, never autoplay into a paywall
+      setShowCountdown(true)
+    } else if (nextEp && onNextEp) {
+      setCountdownSecs(COUNTDOWN_SECS)
       setShowCountdown(true)
       countdownTimerRef.current = setInterval(() => {
         setCountdownSecs((s) => {
@@ -1100,7 +1216,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
             clearInterval(countdownTimerRef.current)
             setShowCountdown(false)
             onNextEp()
-            return 10
+            return COUNTDOWN_SECS
           }
           return s - 1
         })
@@ -1119,6 +1235,21 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
   }, [])
 
   useEffect(() => () => clearTimeout(idleTimerRef.current), [])
+
+  // Full screen / phone sideways: start the idle countdown as soon as the video
+  // plays there, so the deck slides away even if the viewer never touches it.
+  const autoHideMode = fullscreen || landscapePhone
+  useEffect(() => {
+    if (autoHideMode && playing) resetIdleTimer()
+  }, [autoHideMode, playing, resetIdleTimer])
+
+  useEffect(() => {
+    setPauseScreenDue(false)
+    if (playing || !hasPlayed) return undefined
+    const t = setTimeout(() => setPauseScreenDue(true), PAUSE_SCREEN_DELAY_MS)
+    return () => clearTimeout(t)
+  }, [playing, hasPlayed, src])
+  useEffect(() => { setHasPlayed(false); setHasEnded(false) }, [src])
   useEffect(() => () => clearTimeout(bufferingTimerRef.current), [])
 
   // Sync refs so keyboard handler always has fresh values without stale closures
@@ -1131,8 +1262,9 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
   useEffect(() => {
     firstPlayRef.current = true
     setShowCountdown(false)
-    setCountdownSecs(10)
+    setCountdownSecs(COUNTDOWN_SECS)
     clearInterval(countdownTimerRef.current)
+    setUpNextDismissed(false)
   }, [src])
 
   // Persist volume preference across sessions
@@ -1258,11 +1390,11 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
   // Subtitle track mode
   useEffect(() => {
     const v = videoRef.current
-    if (!v || !subtitleUrl) return
+    if (!v || !hasSubs) return
     for (const track of Array.from(v.textTracks)) {
-      track.mode = subtitlesEnabled ? 'showing' : 'hidden'
+      track.mode = track.language === activeSubLang ? 'showing' : 'hidden'
     }
-  }, [subtitleUrl, subtitlesEnabled])
+  }, [hasSubs, trackKey, activeSubLang])
 
   // Stall detection: 3 consecutive frozen-frame checks → recover
   useEffect(() => {
@@ -1288,15 +1420,22 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
   // Page Visibility: drop to the lowest HLS level while backgrounded (tab switch,
   // app minimized, screen off) to save battery/data, then restore whatever level
   // (auto or a manual pick) was active before backgrounding once visible again.
+  //
+  // - Uses nextLevel, not currentLevel: the currentLevel setter flushes the
+  //   buffer and forces a rebuffer on every tab switch.
+  // - Remembers manualLevel (-1 = auto). The currentLevel getter returns the
+  //   playing index even in auto mode, so restoring it locked ABR off for good.
+  // - Skips picture-in-picture, where the page is hidden but the video is not.
   useEffect(() => {
     const onVisibility = () => {
       const hls = hlsRef.current
       if (!hls || !hls.levels?.length) return
       if (document.hidden) {
-        hiddenPrevLevelRef.current = hls.currentLevel
-        hls.currentLevel = 0
+        if (document.pictureInPictureElement) return
+        hiddenPrevLevelRef.current = hls.manualLevel
+        hls.nextLevel = 0
       } else if (hiddenPrevLevelRef.current !== null) {
-        hls.currentLevel = hiddenPrevLevelRef.current
+        hls.nextLevel = hiddenPrevLevelRef.current
         hiddenPrevLevelRef.current = null
       }
     }
@@ -1437,11 +1576,8 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
         }
         case 'KeyC': {
           e.preventDefault()
-          if (!subtitleUrl) break
-          setSubtitlesEnabled((s) => {
-            showHint(s ? 'Subtitles Off' : 'Subtitles On')
-            return !s
-          })
+          if (!hasSubs) break
+          toggleSubsRef.current?.()
           break
         }
         case 'KeyI': {
@@ -1466,7 +1602,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [showHint, resetIdleTimer, subtitleUrl])
+  }, [showHint, resetIdleTimer, hasSubs])
 
   // Cleanup timers on unmount
   useEffect(() => () => {
@@ -1530,6 +1666,9 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
 
   // Double-click to fullscreen; single-click to play/pause
   const handleVideoAreaClick = () => {
+    // Belt-and-braces for browsers that still emit a click after a cancelled
+    // touchend: touch input is fully handled by handleTouchEndPlayer.
+    if (Date.now() - lastTouchEndAtRef.current < 700) return
     if (clickTimerRef.current) {
       clearTimeout(clickTimerRef.current)
       clickTimerRef.current = null
@@ -1557,9 +1696,8 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
     touchOnControlRef.current = false
 
     resetIdleTimer()
-    // Suppress the synthetic click the browser fires after touchend — our
-    // own tap/double-tap/swipe logic already handles the interaction.
-    e.preventDefault()
+    // Note: preventDefault() here is a no-op — React registers touchstart as a
+    // passive listener. The synthetic click is suppressed in touchend instead.
     const touch = e.touches[0]
     gestureStartRef.current = { x: touch.clientX, y: touch.clientY }
     gestureTypeRef.current  = null
@@ -1586,9 +1724,15 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
       if (Math.abs(dx) < 14 && Math.abs(dy) < 14) return
       const rect = containerRef.current?.getBoundingClientRect()
       const isLeft = rect && (touch.clientX - rect.left) / rect.width < 0.5
+      // Volume / brightness swipes only in fullscreen or landscape. In the
+      // portrait page view a vertical swipe scrolls the page instead.
+      const immersive = fullscreen || window.matchMedia?.('(orientation: landscape)').matches
       if (Math.abs(dx) > Math.abs(dy) * 1.3) {
         gestureTypeRef.current = 'seek'
         gestureBaseRef.current = videoRef.current?.currentTime ?? 0
+      } else if (!immersive) {
+        gestureTypeRef.current = 'scroll'
+        return
       } else if (isLeft) {
         gestureTypeRef.current = 'brightness'
         gestureBaseRef.current = videoBrightnessRef.current
@@ -1601,7 +1745,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
     const type = gestureTypeRef.current
     const base = gestureBaseRef.current
     const rect = containerRef.current?.getBoundingClientRect()
-    if (!type || base === null || !rect || type === 'longpress') return
+    if (!type || base === null || !rect || type === 'longpress' || type === 'scroll') return
 
     if (type === 'seek') {
       const seekDelta = (dx / rect.width) * (videoRef.current?.duration || 0)
@@ -1627,6 +1771,11 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
       touchOnControlRef.current = false
       return
     }
+    // Our tap/double-tap/swipe logic owns this touch. Cancelling touchend stops
+    // the browser's follow-up click, which would otherwise reach
+    // handleVideoAreaClick and run togglePlay() a second time (net: nothing).
+    if (e.cancelable) e.preventDefault()
+    lastTouchEndAtRef.current = Date.now()
     clearTimeout(longPressTimerRef.current)
     const type = gestureTypeRef.current
     gestureTypeRef.current  = null
@@ -1646,12 +1795,13 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
       if (navigator.vibrate) navigator.vibrate(15)
       return
     }
-    if (type === 'longpress') return
+    if (type === 'longpress' || type === 'scroll') return
 
     // Tap / double-tap
     resetIdleTimer()
     const v = videoRef.current
-    if (!v || !duration) return
+    if (!v) return
+    if (!duration) { togglePlay(); return }   // metadata not loaded yet — plain tap = play/pause
     const touch = e.changedTouches[0]
     const rect  = containerRef.current?.getBoundingClientRect()
     if (!rect) return
@@ -1701,10 +1851,41 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
     })
   }
 
-  const controlsVisible = showControls || !playing || isDragging
+  // Controls sit in a deck below the picture. On the page it is always shown;
+  // in full screen (and a phone held sideways) it slides away when idle and
+  // the picture grows back to full size.
+  const autoHide        = fullscreen || landscapePhone
+  const chromeAwake     = showControls || !playing || isDragging
+  const controlsVisible = !autoHide || chromeAwake
+  const compact         = compactControls && !autoHide
+  const showEpisodesBtn = autoHide
+    ? Boolean(episodes?.length > 1 && onSelectEpisode)
+    : Boolean(onShowEpisodes)
+  const subsShortLabel  = !hasSubs ? 'Subtitles' : subtitlesEnabled ? activeSubLabel : 'Subtitles'
+
+  // Paused for a moment: a title card over a dimmed frame — what you're
+  // watching, Resume / Start over, and the next few episodes.
+  const showPauseScreen = pauseScreenDue && !playing && hasPlayed && !hasEnded && !isDragging
+    && !playerError && !showCountdown && !showSettings && !showEpisodes && !castConnected
+  const pauseCard   = pauseInfo || (title ? { title } : null)
+
+  // Keyboard users who paused land on Resume, so Enter / Space carries on.
+  useEffect(() => {
+    if (!showPauseScreen || !pauseCard) return
+    // Touch screens skip this: a focus ring on a tap-only device is just noise.
+    if (typeof window.matchMedia === 'function' && !window.matchMedia('(hover: hover)').matches) return
+    pauseResumeRef.current?.focus({ preventScroll: true })
+  }, [showPauseScreen, !!pauseCard])  // eslint-disable-line react-hooks/exhaustive-deps
+  const upNextEps   = Array.isArray(episodes) && onSelectEpisode
+    ? episodes.map((ep, i) => ({ ep, i })).slice(activeEpisodeIndex + 1, activeEpisodeIndex + 5)
+    : []
 
   return (
-    <div ref={containerRef} className={`${styles.wrapper} ${fullscreen ? styles.fullscreen : ''} ${fillContainer ? styles.wrapperFill : ''}`}>
+    <div
+      ref={containerRef}
+      className={`${styles.wrapper} ${fullscreen ? styles.fullscreen : ''} ${fillContainer ? styles.wrapperFill : ''} ${autoHide ? styles.wrapperAutoHide : ''} ${chromeAwake ? '' : styles.idle}`}
+      style={{ '--cue-scale': CAPTION_SCALE[prefs.captionSize] ?? 1 }}
+    >
       {/* Ambient glow — live color when playing, blurred poster when paused */}
       {(poster || ambientColor) && !fullscreen && (
         <div
@@ -1717,7 +1898,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
         />
       )}
       {/* Hidden video used only for cross-origin thumbnail capture */}
-      <video ref={thumbVideoRef} style={{ display: 'none' }} crossOrigin="anonymous" muted playsInline preload="auto" />
+      <video ref={thumbVideoRef} style={{ display: 'none' }} crossOrigin="anonymous" muted playsInline preload="metadata" />
       <canvas ref={ambientCanvasRef} width={4} height={3} style={{ display: 'none' }} aria-hidden="true" />
 
       {/* ── Video area ── */}
@@ -1732,24 +1913,22 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
         onMouseLeave={() => { setVideoHovered(false); setShowControls(true); clearTimeout(idleTimerRef.current) }}
         onMouseMove={resetIdleTimer}
       >
-        {/* Back button + title — visible whenever controls are visible */}
-        {(onBack || title) && (
-          <div className={`${styles.titleOverlay} ${controlsVisible ? styles.titleOverlayVisible : ''}`}>
-            {onBack && (
-              <button
-                className={styles.backOverlayBtn}
-                onClick={(e) => { e.stopPropagation(); onBack() }}
-                aria-label="Go back"
-              >
-                <ArrowLeft size={20} />
-              </button>
-            )}
-            {title && <p className={styles.titleOverlayText}>{title}</p>}
-          </div>
+        {/* Back — a small round button in the corner that fades with the controls.
+            The title lives in the deck (full screen) or on the page below. */}
+        {onBack && (
+          <button
+            className={`${styles.backOverlayBtn} ${chromeAwake ? styles.backOverlayVisible : ''}`}
+            onClick={(e) => { e.stopPropagation(); onBack() }}
+            onTouchEnd={(e) => e.stopPropagation()}
+            aria-label="Go back"
+          >
+            <ArrowLeft size={20} />
+          </button>
         )}
 
-        {/* Large center play button — shown when paused */}
-        {!playing && !playerError && (
+        {/* Large center play button — before the first play, and when paused in
+            full screen; on the page the deck's play button is right below. */}
+        {!playing && !playerError && !showPauseScreen && (currentTime < 0.5 || autoHide) && (
           <button
             className={styles.centerPlayBtn}
             onClick={(e) => { e.stopPropagation(); togglePlay() }}
@@ -1795,6 +1974,8 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
           }}
           onPlay={() => {
             setPlaying(true)
+            setHasPlayed(true)
+            setHasEnded(false)
             onPlayingChange?.(true)
             if (firstPlayRef.current && !mutedRef.current) {
               firstPlayRef.current = false
@@ -1823,9 +2004,9 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
           onEnded={handleEnded}
           playsInline
         >
-          {subtitleUrl && (
-            <track key={subtitleUrl} kind="subtitles" src={subtitleUrl} />
-          )}
+          {tracks.map((t) => (
+            <track key={`${t.lang}:${t.url}`} kind="subtitles" src={t.url} srcLang={t.lang} label={t.label} />
+          ))}
         </video>
 
         {!playing && currentTime === 0 && poster && (
@@ -1922,127 +2103,118 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
           </div>
         )}
 
-        {/* ── Controls overlay — inside video area ── */}
-        <div
-          className={`${styles.controlsBar} ${controlsVisible ? styles.controlsVisible : styles.controlsHidden}`}
-          onClick={(e) => e.stopPropagation()}
-          onTouchStart={(e) => e.stopPropagation()}
-          onTouchEnd={(e) => e.stopPropagation()}
-        >
-        {/* Progress row */}
-        <div className={styles.progressRow}>
-          <span className={styles.timeElapsed}>{formatTime(currentTime)}</span>
-          {playbackRate !== 1 && (
-            <span className={styles.speedBadge}>{playbackRate}×</span>
-          )}
-
+        {showPauseScreen && pauseCard && (
           <div
-            ref={progressRef}
-            className={`${styles.progressTrack} ${isDragging ? styles.progressDragging : ''}`}
-            onMouseDown={handleDragStart}
-            onTouchStart={(e) => { e.stopPropagation(); handleDragStart(e) }}
-            onTouchEnd={(e) => e.stopPropagation()}
-            onMouseMove={handleProgressHover}
-            onMouseLeave={clearHoverPreview}
-            onClick={handleProgressClick}
-            role="slider"
-            tabIndex={0}
-            aria-label="Seek"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(progress)}
-            aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}`}
+            className={styles.pauseScreen}
+            role="group"
+            aria-label={`Paused: ${pauseCard.title}`}
+            onClick={(e) => { e.stopPropagation(); togglePlay() }}
           >
-            <div className={styles.progressBuffer} style={{ width: `${bufferPct}%` }} />
-            <div ref={fillRef}  className={styles.progressFill}  style={{ width: `${progress}%` }} />
-            <div ref={thumbRef} className={`${styles.progressThumb} ${isDragging ? styles.progressThumbDragging : ''}`} style={{ left: `${progress}%` }} />
-            {duration > 600 && Array.from({ length: 9 }, (_, i) => (
-              <div key={i} className={styles.chapterMark} style={{ left: `${(i + 1) * 10}%` }} />
-            ))}
+            <div
+              className={styles.pauseCard}
+              onClick={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onTouchEnd={(e) => e.stopPropagation()}
+            >
+              <span className={styles.pauseKicker}>
+                <Pause size={13} fill="currentColor" aria-hidden="true" /> Paused
+              </span>
+              <h2 className={styles.pauseTitle}>{pauseCard.title}</h2>
+              {pauseCard.subtitle && <p className={styles.pauseSub}>{pauseCard.subtitle}</p>}
+              {pauseCard.meta?.length > 0 && (
+                <p className={styles.pauseMeta}>
+                  {pauseCard.meta.map((m, i) => (
+                    <span key={`${m}-${i}`} className={i === 0 && pauseCard.metaBadge ? styles.pauseBadge : undefined}>{m}</span>
+                  ))}
+                </p>
+              )}
+              {pauseCard.synopsis && <p className={styles.pauseSynopsis}>{pauseCard.synopsis}</p>}
+              <div className={styles.pauseActions}>
+                <button type="button" ref={pauseResumeRef} className={styles.pauseResumeBtn} onClick={togglePlay}>
+                  <Play size={17} fill="currentColor" aria-hidden="true" />
+                  {currentTime >= 5 ? `Resume from ${formatTime(currentTime)}` : 'Resume'}
+                </button>
+                {currentTime >= 5 && (
+                  <button
+                    type="button"
+                    className={styles.pauseRestartBtn}
+                    onClick={() => { if (videoRef.current) videoRef.current.currentTime = 0; togglePlay() }}
+                  >
+                    Start over
+                  </button>
+                )}
+              </div>
+              {duration > 0 && !isLive && (
+                <div className={styles.pauseProgress}>
+                  <span className={styles.pauseProgressBar} aria-hidden="true">
+                    <span style={{ width: `${progress}%` }} />
+                  </span>
+                  {Math.max(1, Math.round(remaining / 60))} min left
+                </div>
+              )}
+            </div>
 
-            {hoverTime !== null && (
+            {upNextEps.length > 0 && (
               <div
-                className={styles.progressTooltip}
-                style={{ left: `clamp(80px, ${hoverPct}%, calc(100% - 80px))` }}
+                className={styles.pauseNext}
+                onClick={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+                onTouchEnd={(e) => e.stopPropagation()}
               >
-                <canvas ref={thumbnailRef} className={styles.thumbnailCanvas} width={160} height={90} />
-                <span className={styles.tooltipTime}>{formatTime(hoverTime)}</span>
+                <p className={styles.pauseNextHead}>Up next</p>
+                <div className={styles.pauseNextRow}>
+                  {upNextEps.map(({ ep, i }, k) => (
+                    <button
+                      key={ep.number}
+                      type="button"
+                      className={`${styles.pauseEp} ${k === 0 ? styles.pauseEpFirst : ''}`}
+                      onClick={() => onSelectEpisode(i)}
+                      aria-label={`Play episode ${ep.number}${ep.title ? `: ${ep.title}` : ''}`}
+                    >
+                      <span className={styles.pauseEpThumb}>
+                        {ep.thumbUrl ? <img src={ep.thumbUrl} alt="" loading="lazy" /> : null}
+                        {k === 0 && <span className={styles.pauseEpTag}>Next</span>}
+                      </span>
+                      <span className={styles.pauseEpTitle}>
+                        E{ep.number}{ep.title ? ` · ${ep.title}` : ''}
+                        {ep.duration && <span className={styles.pauseEpDur}> {ep.duration}</span>}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>
-
-          {isLive ? (
-            <div className={styles.livePill}>
-              <span className={styles.liveDot} aria-hidden="true" />
-              LIVE
-            </div>
-          ) : (
-            <span className={styles.timeRemaining}>{duration > 0 ? formatRemaining(remaining) : ''}</span>
-          )}
-          {isLive && duration > 0 && remaining > 30 && (
-            <button
-              className={styles.goLiveBtn}
-              onClick={(e) => { e.stopPropagation(); if (videoRef.current) videoRef.current.currentTime = videoRef.current.duration }}
-            >
-              Go Live
-            </button>
-          )}
-        </div>
-
-        {/* Buttons row */}
-        <div className={styles.controlRow}>
-          {/* Left */}
-          <div className={styles.leftControls}>
-            <button className={styles.ctrlBtnPrimary} onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'}>
-              {playing
-                ? <Pause size={22} fill="currentColor" />
-                : <Play  size={22} fill="currentColor" style={{ marginLeft: 2 }} />}
-            </button>
-            <button className={styles.ctrlBtn} onClick={() => skip(-10)} aria-label="Rewind 10s">
-              <SkipBack size={18} />
-            </button>
-            <button className={styles.ctrlBtn} onClick={() => skip(10)} aria-label="Forward 10s">
-              <SkipForward size={18} />
-            </button>
-
-            <div className={styles.volumeGroup}>
-              <button className={styles.ctrlBtn} onClick={toggleMute} aria-label={muted ? 'Unmute' : 'Mute'}>
-                {muted || volume === 0 ? <VolumeX size={18} /> : <Volume2 size={18} />}
-              </button>
-              <input
-                type="range" min="0" max="1" step="0.05"
-                value={muted ? 0 : volume}
-                onChange={handleVolume}
-                className={styles.volumeSlider}
-                aria-label="Volume"
-              />
-            </div>
-          </div>
-
-          {/* Right — CC, Settings, Fullscreen only; advanced options live in the settings panel */}
-          <div className={styles.rightControls}>
-            <button
-              className={`${styles.ctrlBtn} ${subtitlesEnabled && subtitleUrl ? styles.ctrlBtnActive : ''} ${!subtitleUrl ? styles.ctrlBtnUnavailable : ''}`}
-              onClick={() => { if (subtitleUrl) setSubtitlesEnabled((s) => !s) }}
-              aria-label={!subtitleUrl ? 'No subtitles available' : subtitlesEnabled ? 'Disable subtitles' : 'Enable subtitles'}
-              title={!subtitleUrl ? 'No subtitles available' : 'Subtitles / CC'}
-              disabled={!subtitleUrl}
-            >
-              <Captions size={18} />
-            </button>
-            <button className={styles.ctrlBtn} onClick={() => { setShowSettings((s) => !s); setSettingsScreen('home') }} aria-label="Settings">
-              <Settings size={18} />
-            </button>
-            <button className={styles.ctrlBtn} onClick={toggleFullscreen} aria-label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}>
-              {fullscreen ? <Minimize size={18} /> : <Maximize size={18} />}
-            </button>
-          </div>
-        </div>
-
-        </div>{/* end controlsBar */}
+        )}
 
         {/* "Up next" episode countdown — bottom-right, appears after video ends */}
-        {showCountdown && nextEp && (
+        {showCountdown && nextEp?.locked && (
+          <div
+            className={styles.countdownOverlay}
+            onClick={(e) => e.stopPropagation()}
+            onTouchEnd={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-label="Next episode needs a subscription"
+          >
+            <div className={styles.countdownInner}>
+              <p className={styles.countdownLabel}>Up Next</p>
+              <p className={styles.countdownTitle}>
+                E{nextEp.number}{nextEp.title ? ` · ${nextEp.title}` : ''}
+              </p>
+              <p className={styles.countdownNote}>Subscribe to keep watching this series.</p>
+              <div className={styles.countdownBtnGroup}>
+                <button className={styles.countdownPlayNow} onClick={() => { setShowCountdown(false); onNextEp() }}>
+                  Subscribe
+                </button>
+                <button className={styles.countdownCancel} onClick={() => setShowCountdown(false)}>
+                  Not now
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {showCountdown && nextEp && !nextEp.locked && (
           <div
             className={styles.countdownOverlay}
             onClick={(e) => e.stopPropagation()}
@@ -2059,7 +2231,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
                   <circle
                     cx="18" cy="18" r="15" fill="none"
                     stroke="#db2777" strokeWidth="2.5" strokeLinecap="round"
-                    strokeDasharray={`${(countdownSecs / 10) * 94.25} 94.25`}
+                    strokeDasharray={`${(countdownSecs / COUNTDOWN_SECS) * 94.25} 94.25`}
                     transform="rotate(-90 18 18)"
                   />
                   <text x="18" y="22.5" textAnchor="middle" className={styles.countdownNum}>{countdownSecs}</text>
@@ -2081,6 +2253,41 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
               </div>
             </div>
           </div>
+        )}
+
+        {/* Resumed where the viewer left off — one tap to start over */}
+        {resumedAt != null && !showPauseScreen && (
+          <div className={styles.resumeChip} role="status" onClick={(e) => e.stopPropagation()} onTouchEnd={(e) => e.stopPropagation()}>
+            <span>Resumed at {formatTime(resumedAt)}</span>
+            <button
+              type="button"
+              className={styles.resumeChipBtn}
+              onClick={() => { if (videoRef.current) videoRef.current.currentTime = 0; setResumedAt(null) }}
+            >
+              Start over
+            </button>
+          </div>
+        )}
+
+        {/* "Next episode" pill in the last 30 s (before the end-of-video countdown) */}
+        {nextEp && onNextEp && !showCountdown && !showPauseScreen && !upNextDismissed && duration > 120
+          && duration - currentTime <= 30 && duration - currentTime > 1 && (
+          <UpNextPill
+            nextEp={nextEp}
+            locked={Boolean(nextEp.locked)}
+            onPlay={() => onNextEp()}
+            onDismiss={() => setUpNextDismissed(true)}
+          />
+        )}
+
+        {/* Episode drawer — reachable in fullscreen without exiting */}
+        {showEpisodes && episodes?.length > 0 && onSelectEpisode && (
+          <EpisodesDrawer
+            episodes={episodes}
+            activeIndex={activeEpisodeIndex}
+            onSelect={onSelectEpisode}
+            onClose={() => setShowEpisodes(false)}
+          />
         )}
 
         {/* Keyboard shortcut cheat-sheet — press ? to toggle */}
@@ -2141,19 +2348,19 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
                   <button className={styles.settingsMenuRow} onClick={() => setSettingsScreen('quality')}>
                     <span className={styles.settingsMenuLabel}>Quality</span>
                     <span className={styles.settingsMenuValue}>
-                      {qualityValue === 'auto' ? 'Auto' : (qualityOptions.find(o => o.value === qualityValue)?.label ?? qualityValue)}
+                      {qualityValue === 'auto' ? 'Auto' : qualityValue === 'saver' ? 'Data saver' : (qualityOptions.find(o => o.value === qualityValue)?.label ?? qualityValue)}
                     </span>
                     <ChevronRight size={14} className={styles.settingsMenuChevron} />
                   </button>
                 )}
                 <button
-                  className={`${styles.settingsMenuRow} ${!subtitleUrl ? styles.settingsMenuRowDisabled : ''}`}
-                  onClick={() => subtitleUrl && setSettingsScreen('subtitles')}
-                  disabled={!subtitleUrl}
+                  className={`${styles.settingsMenuRow} ${!hasSubs ? styles.settingsMenuRowDisabled : ''}`}
+                  onClick={() => hasSubs && setSettingsScreen('subtitles')}
+                  disabled={!hasSubs}
                 >
                   <span className={styles.settingsMenuLabel}>Subtitles</span>
-                  <span className={styles.settingsMenuValue}>{!subtitleUrl ? 'None' : subtitlesEnabled ? 'On' : 'Off'}</span>
-                  {subtitleUrl && <ChevronRight size={14} className={styles.settingsMenuChevron} />}
+                  <span className={styles.settingsMenuValue}>{!hasSubs ? 'None' : activeSubLabel}</span>
+                  {hasSubs && <ChevronRight size={14} className={styles.settingsMenuChevron} />}
                 </button>
                 {(onTheaterToggle || document.pictureInPictureEnabled || castAvailable) && (
                   <button className={styles.settingsMenuRow} onClick={() => setSettingsScreen('view')}>
@@ -2171,7 +2378,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
             {settingsScreen === 'speed' && (
               <>
                 <div className={styles.settingsSubHeader}>
-                  <button className={styles.settingsBackBtn} onClick={() => setSettingsScreen('home')}>
+                  <button className={styles.settingsBackBtn} onClick={() => setSettingsScreen('home')} aria-label="Back to settings">
                     <ArrowLeft size={15} />
                   </button>
                   <span className={styles.settingsSubTitle}>Playback Speed</span>
@@ -2181,6 +2388,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
                     <button
                       key={rate}
                       className={`${styles.settingsListRow} ${playbackRate === rate ? styles.settingsListRowActive : ''}`}
+                      aria-pressed={playbackRate === rate}
                       onClick={() => { setPlaybackRate(rate); setSettingsScreen('home') }}
                     >
                       <span className={styles.settingsListCheck}>
@@ -2197,16 +2405,23 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
             {settingsScreen === 'quality' && (
               <>
                 <div className={styles.settingsSubHeader}>
-                  <button className={styles.settingsBackBtn} onClick={() => setSettingsScreen('home')}>
+                  <button className={styles.settingsBackBtn} onClick={() => setSettingsScreen('home')} aria-label="Back to settings">
                     <ArrowLeft size={15} />
                   </button>
                   <span className={styles.settingsSubTitle}>Video Quality</span>
                 </div>
                 <div className={styles.settingsList}>
-                  {[{ value: 'auto', label: 'Auto' }, ...qualityOptions].map((opt) => (
+                  {[
+                    { value: 'auto', label: 'Auto' },
+                    ...(qualityOptions.some((o) => Number(o.label?.match?.(/\d+/)?.[0]) > DATA_SAVER_HEIGHT) || qualityOptions.length === 0
+                      ? [{ value: 'saver', label: `Data saver (up to ${DATA_SAVER_HEIGHT}p)` }]
+                      : []),
+                    ...qualityOptions,
+                  ].map((opt) => (
                     <button
                       key={opt.value}
                       className={`${styles.settingsListRow} ${qualityValue === opt.value ? styles.settingsListRowActive : ''}`}
+                      aria-pressed={qualityValue === opt.value}
                       onClick={() => { handleQualityChange(opt.value); setSettingsScreen('home') }}
                     >
                       <span className={styles.settingsListCheck}>
@@ -2216,6 +2431,9 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
                     </button>
                   ))}
                 </div>
+                {maxQualityHeight != null && maxQualityHeight < 1080 && (
+                  <p className={styles.settingsNote}>Your plan streams up to {maxQualityHeight}p.</p>
+                )}
               </>
             )}
 
@@ -2223,22 +2441,38 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
             {settingsScreen === 'subtitles' && (
               <>
                 <div className={styles.settingsSubHeader}>
-                  <button className={styles.settingsBackBtn} onClick={() => setSettingsScreen('home')}>
+                  <button className={styles.settingsBackBtn} onClick={() => setSettingsScreen('home')} aria-label="Back to settings">
                     <ArrowLeft size={15} />
                   </button>
                   <span className={styles.settingsSubTitle}>Subtitles</span>
                 </div>
                 <div className={styles.settingsList}>
-                  {[{ id: false, label: 'Off' }, { id: true, label: 'On' }].map(({ id, label }) => (
+                  {[{ lang: null, label: 'Off' }, ...tracks].map(({ lang, label }) => (
                     <button
-                      key={label}
-                      className={`${styles.settingsListRow} ${subtitlesEnabled === id ? styles.settingsListRowActive : ''}`}
-                      onClick={() => { setSubtitlesEnabled(id); setSettingsScreen('home') }}
+                      key={lang ?? 'off'}
+                      className={`${styles.settingsListRow} ${activeSubLang === lang ? styles.settingsListRowActive : ''}`}
+                      aria-pressed={activeSubLang === lang}
+                      onClick={() => { chooseSubtitles(lang); setSettingsScreen('home') }}
                     >
                       <span className={styles.settingsListCheck}>
-                        {subtitlesEnabled === id && <Check size={13} />}
+                        {activeSubLang === lang && <Check size={13} />}
                       </span>
                       <span>{label}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className={styles.settingsSubHeader}>
+                  <span className={styles.settingsSubTitle}>Text size</span>
+                </div>
+                <div className={styles.captionSizeRow} role="group" aria-label="Subtitle text size">
+                  {CAPTION_SIZES.map(({ id, label }) => (
+                    <button
+                      key={id}
+                      className={`${styles.captionSizeBtn} ${prefs.captionSize === id ? styles.captionSizeBtnActive : ''}`}
+                      aria-pressed={prefs.captionSize === id}
+                      onClick={() => setPref('captionSize', id)}
+                    >
+                      {label}
                     </button>
                   ))}
                 </div>
@@ -2249,7 +2483,7 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
             {settingsScreen === 'view' && (
               <>
                 <div className={styles.settingsSubHeader}>
-                  <button className={styles.settingsBackBtn} onClick={() => setSettingsScreen('home')}>
+                  <button className={styles.settingsBackBtn} onClick={() => setSettingsScreen('home')} aria-label="Back to settings">
                     <ArrowLeft size={15} />
                   </button>
                   <span className={styles.settingsSubTitle}>View</span>
@@ -2292,6 +2526,193 @@ export default function VideoPlayer({ src, mp4FallbackUrl, title, poster, storag
           </div>
         )}
       </div>{/* end videoArea */}
+
+      {/* ── Control deck — below the picture, never on it ── */}
+      <div
+        className={`${styles.deck} ${compact ? styles.deckCompact : ''} ${controlsVisible ? '' : styles.deckHidden}`}
+        onClick={(e) => e.stopPropagation()}
+        onMouseEnter={() => { clearTimeout(idleTimerRef.current); setShowControls(true) }}
+        onMouseLeave={() => { if (autoHide) resetIdleTimer() }}
+        onTouchStart={() => { if (autoHide) resetIdleTimer() }}
+        data-testid="player-deck"
+      >
+        <div className={styles.trackRow}>
+          {compact && (
+            <button className={styles.miniPlayBtn} onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'}>
+              {playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" style={{ marginLeft: 2 }} />}
+            </button>
+          )}
+          <span className={styles.timeElapsed}>{formatTime(currentTime)}</span>
+          {playbackRate !== 1 && (
+            <span className={styles.speedBadge}>{playbackRate}×</span>
+          )}
+
+          <div
+            ref={progressRef}
+            className={`${styles.progressTrack} ${isDragging ? styles.progressDragging : ''}`}
+            onMouseDown={handleDragStart}
+            onTouchStart={(e) => { e.stopPropagation(); handleDragStart(e) }}
+            onTouchEnd={(e) => e.stopPropagation()}
+            onMouseMove={handleProgressHover}
+            onMouseLeave={clearHoverPreview}
+            onClick={handleProgressClick}
+            role="slider"
+            tabIndex={0}
+            aria-label="Seek"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(progress)}
+            aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}${currentChapter ? `, ${currentChapter.title}` : ''}`}
+          >
+            {/* Running-stitch timeline: dashed bars, filled pink → amber as it plays */}
+            <div className={styles.trackBars} aria-hidden="true">
+              <div className={styles.progressBuffer} style={{ width: `${bufferPct}%` }} />
+              <div ref={fillRef} className={styles.progressFill} style={{ width: `${progress}%` }} />
+            </div>
+            {duration > 0 && chapterList.slice(1).map((ch, i) => (
+              <span
+                key={ch.startSecs}
+                className={`${styles.chapterTick} ${i + 1 <= chapterIdx ? styles.chapterTickPassed : ''}`}
+                style={{ left: `${(ch.startSecs / duration) * 100}%` }}
+                aria-hidden="true"
+              />
+            ))}
+            <div ref={thumbRef} className={`${styles.progressThumb} ${isDragging ? styles.progressThumbDragging : ''}`} style={{ left: `${progress}%` }} />
+
+            {hoverTime !== null && (
+              <div
+                className={styles.progressTooltip}
+                style={{ left: `clamp(80px, ${hoverPct}%, calc(100% - 80px))` }}
+              >
+                <canvas ref={thumbnailRef} className={styles.thumbnailCanvas} width={160} height={90} />
+                <span className={styles.tooltipTime}>{formatTime(hoverTime)}</span>
+                {chapterList.length > 0 && chapterIndexAt(chapterList, hoverTime) >= 0 && (
+                  <span className={styles.tooltipChapter}>{chapterList[chapterIndexAt(chapterList, hoverTime)].title}</span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {isLive ? (
+            <div className={styles.livePill}>
+              <span className={styles.liveDot} aria-hidden="true" />
+              LIVE
+            </div>
+          ) : (
+            <span className={styles.timeRemaining}>{duration > 0 ? `−${formatTime(remaining)}` : ''}</span>
+          )}
+          {isLive && duration > 0 && remaining > 30 && (
+            <button
+              className={styles.goLiveBtn}
+              onClick={(e) => { e.stopPropagation(); if (videoRef.current) videoRef.current.currentTime = videoRef.current.duration }}
+            >
+              Go Live
+            </button>
+          )}
+          {currentChapter && (
+            <span className={styles.trackChapter} aria-hidden="true">
+              Ch {chapterIdx + 1} · {currentChapter.title}
+            </span>
+          )}
+        </div>
+
+        {!compact && (
+          <div className={styles.controlRow}>
+            <div className={styles.transport}>
+              <button className={styles.ctrlBtn} onClick={() => skip(-10)} aria-label="Rewind 10s">
+                <Seek10Icon />
+              </button>
+              <button className={styles.ctrlBtnPrimary} onClick={togglePlay} aria-label={playing ? 'Pause' : 'Play'}>
+                {playing
+                  ? <Pause size={22} fill="currentColor" />
+                  : <Play  size={22} fill="currentColor" style={{ marginLeft: 2 }} />}
+              </button>
+              <button className={styles.ctrlBtn} onClick={() => skip(10)} aria-label="Forward 10s">
+                <Seek10Icon forward />
+              </button>
+              <div className={styles.volumeGroup}>
+                <button className={styles.ctrlBtn} onClick={toggleMute} aria-label={muted ? 'Unmute' : 'Mute'}>
+                  {muted || volume === 0 ? <VolumeX size={20} /> : <Volume2 size={20} />}
+                </button>
+                <input
+                  type="range" min="0" max="1" step="0.05"
+                  value={muted ? 0 : volume}
+                  onChange={handleVolume}
+                  className={styles.volumeSlider}
+                  aria-label="Volume"
+                />
+              </div>
+            </div>
+
+            {(currentChapter || (autoHide && title)) && (
+              <div className={styles.now}>
+                {currentChapter ? (
+                  <>
+                    <span className={styles.nowKicker}>Chapter {chapterIdx + 1} of {chapterList.length}</span>
+                    <span className={styles.nowTitle}>{currentChapter.title}</span>
+                  </>
+                ) : (
+                  <span className={`${styles.nowTitle} ${styles.nowTitleShow}`}>{title}</span>
+                )}
+              </div>
+            )}
+
+            <div className={styles.actions}>
+              {showEpisodesBtn && (
+                <DeckButton
+                  icon={<ListVideo size={20} />}
+                  label="Episodes"
+                  active={showEpisodes}
+                  aria-expanded={autoHide ? showEpisodes : undefined}
+                  onClick={() => {
+                    if (!autoHide) { onShowEpisodes?.(); return }
+                    setShowSettings(false); setShowEpisodes((o) => !o)
+                  }}
+                />
+              )}
+              <DeckButton
+                icon={<Captions size={20} />}
+                label={subsShortLabel}
+                ariaLabel={!hasSubs ? 'No subtitles available' : `Subtitles: ${activeSubLabel}`}
+                active={subtitlesEnabled}
+                className={!hasSubs ? styles.labelBtnUnavailable : ''}
+                aria-pressed={hasSubs ? subtitlesEnabled : undefined}
+                title={!hasSubs ? 'No subtitles available' : 'Subtitles / CC'}
+                disabled={!hasSubs}
+                onClick={() => { if (!hasSubs) return; if (tracks.length > 1) { setShowSettings(true); setSettingsScreen('subtitles') } else toggleSubtitles() }}
+              />
+              <DeckButton
+                icon={<Settings size={20} />}
+                label="Settings"
+                active={showSettings}
+                onClick={() => { setShowSettings((o) => !o); setSettingsScreen('home') }}
+              />
+              <DeckButton
+                icon={fullscreen ? <Minimize size={20} /> : <Maximize size={20} />}
+                label={fullscreen ? 'Exit' : 'Full screen'}
+                ariaLabel={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                onClick={toggleFullscreen}
+              />
+              {nextEp && onNextEp && (
+                <button
+                  type="button"
+                  className={styles.nextCard}
+                  onClick={() => onNextEp()}
+                  aria-label={`Next: episode ${nextEp.number}${nextEp.title ? `, ${nextEp.title}` : ''}${nextEp.locked ? ' (needs a subscription)' : ''}`}
+                >
+                  {nextEp.thumbUrl
+                    ? <img src={nextEp.thumbUrl} alt="" className={styles.nextThumb} loading="lazy" />
+                    : <span className={`${styles.nextThumb} ${styles.nextThumbEmpty}`} aria-hidden="true"><SkipForward size={16} /></span>}
+                  <span className={styles.nextText} aria-hidden="true">
+                    <span className={styles.nextKicker}>{nextEp.locked && <Lock size={11} />}Next</span>
+                    <span className={styles.nextTitle}>E{nextEp.number}{nextEp.title ? ` · ${nextEp.title}` : ''}</span>
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

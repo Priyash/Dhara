@@ -39,7 +39,7 @@ export default function ThumbnailVariantModal({ item, api, onClose }) {
   const load = useCallback(async () => {
     setLoading(true); setError('')
     try {
-      setVariants(await api.list())
+      const list = await api.list(); setVariants(Array.isArray(list) ? list : [])
     } catch (err) {
       setError(err?.message || 'Failed to load variants.')
     } finally {

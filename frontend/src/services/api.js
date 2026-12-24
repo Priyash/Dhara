@@ -1,5 +1,6 @@
 import { auth } from '../lib/firebase.js'
 import { signOut as firebaseSignOut } from 'firebase/auth'
+import { progressKey, readLocalProgress } from '../utils/progress'
 
 const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000'
 const SESSION_KEY = 'dhara:session-id'
@@ -61,7 +62,16 @@ async function request(path, options = {}) {
     ...(await authHeaders()),
     ...options.headers,
   }
-  const res = await fetch(`${BASE_URL}${path}`, { ...options, headers })
+  let res
+  try {
+    res = await fetch(`${BASE_URL}${path}`, { ...options, headers })
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err   // callers cancel on purpose and check for this
+    // fetch rejects with a bare "Failed to fetch" when offline or the server is down
+    const friendly = new Error('Could not reach the server. Check your connection and try again.')
+    friendly.network = true
+    throw friendly
+  }
   let data = null
   try {
     data = await res.json()
@@ -80,7 +90,9 @@ async function request(path, options = {}) {
         window.location.assign('/')
       }
     }
-    throw new Error(data?.error || `HTTP ${res.status}`)
+    const failure = new Error(data?.error || `HTTP ${res.status}`)
+    failure.status = res.status
+    throw failure
   }
   return data
 }
@@ -136,9 +148,9 @@ export async function fetchContinueWatching({ signal } = {}) {
     // Prefer localStorage when it has a higher position — this wins the race
     // between Watch.jsx's unmount flush and Home.jsx's fetch, and also surfaces
     // in-session progress that hasn't been sent to the backend yet.
-    const localKey = `dhara_progress_${normalized._id || normalized.id}`
-    const localPos = parseFloat(localStorage.getItem(localKey) || '0')
-    const localDur = parseFloat(localStorage.getItem(`${localKey}_dur`) || '0')
+    const { seasonNumber = null, episodeNumber = null } = item._progress || {}
+    const { positionSecs: localPos, durationSecs: localDur } =
+      readLocalProgress(progressKey(normalized._id || normalized.id, seasonNumber, episodeNumber))
 
     const effectivePos = localPos > positionSecs ? localPos : positionSecs
     const effectiveDur = localDur > 0 ? localDur : durationSecs
@@ -183,14 +195,29 @@ export async function fetchContentById(id) {
   return normalizeItem(item)
 }
 
+/**
+ * Per-viewer state for the watch page: episode progress, the viewer's own
+ * rating and signed episode thumbnails. Auth required.
+ * @returns {Promise<{ progress: object[], userScore: number|null, episodeThumbs: Record<string, string> }>}
+ */
+export async function fetchWatchState(id) {
+  return request(`/api/content/${id}/watch-state`)
+}
+
 export async function fetchTrailerUrl(id) {
   return request(`/api/content/${id}/trailer`)
 }
 
-export async function fetchStreamUrl(contentId, episodeNumber = null, seasonNumber = null) {
+/**
+ * @param {string|null} replaceSessionId  The stream session this tab is leaving
+ *   (previous episode, or the session from before a page refresh). The server
+ *   drops it before checking the plan's concurrent-stream limit.
+ */
+export async function fetchStreamUrl(contentId, episodeNumber = null, seasonNumber = null, replaceSessionId = null) {
   const params = new URLSearchParams()
   if (episodeNumber != null) params.set('episode', episodeNumber)
   if (seasonNumber  != null) params.set('season',  seasonNumber)
+  if (replaceSessionId)      params.set('replace', replaceSessionId)
   const qs = params.toString() ? `?${params.toString()}` : ''
   return request(`/api/content/${contentId}/stream${qs}`)
 }
@@ -346,6 +373,20 @@ export async function createAdminCollection(payload) {
 
 export async function listAdminContent({ showDeleted = false } = {}) {
   return request(showDeleted ? '/api/admin/content?showDeleted=true' : '/api/admin/content')
+}
+
+export async function listAdminUsers({ q = '', page = 1 } = {}) {
+  const qs = new URLSearchParams({ page: String(page) })
+  if (q) qs.set('q', q)
+  return request(`/api/admin/users?${qs}`)
+}
+
+export async function getAdminUser(id) {
+  return request(`/api/admin/users/${id}`)
+}
+
+export async function updateAdminUserSubscription(id, body) {
+  return request(`/api/admin/users/${id}/subscription`, { method: 'POST', body: JSON.stringify(body) })
 }
 
 export async function restoreAdminContent(id) {
@@ -897,4 +938,8 @@ export async function rejectAdminReel(id, reason) {
 
 export async function deleteAdminReel(id) {
   return request(`/api/admin/reels/${id}`, { method: 'DELETE' })
+}
+
+export async function getBusinessMetrics() {
+  return request('/api/admin/business-metrics')
 }

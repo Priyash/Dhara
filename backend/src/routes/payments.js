@@ -121,43 +121,26 @@ router.post('/verify', requireAuth, async (req, res, next) => {
       return res.status(403).json({ error: 'Order does not belong to this account' })
     }
 
-    // Atomic idempotency guard: only one concurrent request wins this update.
-    // If status is already 'paid', the update matches nothing and returns null.
-    const prevTx = await Transaction.findOneAndUpdate(
-      { orderId: razorpay_order_id, status: { $ne: 'paid' } },
-      { $set: { status: 'paid', paymentId: razorpay_payment_id } },
-      { new: false }
-    )
-
-    if (!prevTx) {
-      // Either already paid, or transaction doesn't exist (webhook may have beaten us)
-      const userFresh = await User.findById(req.user._id)
-      return res.json({
-        success:               true,
-        alreadyProcessed:      true,
-        isSubscribed:          userFresh?.isSubscriptionActive ?? req.user.isSubscriptionActive,
-        subscriptionStatus:    userFresh?.subscriptionStatus    ?? req.user.subscriptionStatus,
-        subscriptionPlan:      userFresh?.subscriptionPlan      ?? req.user.subscriptionPlan,
-        subscriptionExpiresAt: userFresh?.subscriptionExpiresAt ?? req.user.subscriptionExpiresAt,
-      })
-    }
-
-    // Activate subscription inside a multi-document transaction so both the
-    // Transaction status update and the User subscription update are atomic.
-    // If the User write fails (network hiccup, timeout), the Transaction rolls back
-    // and the user is never left in a "charged but not subscribed" state.
-    let user, expiresAt
+    // Mark the order paid AND activate the subscription in ONE transaction, with the
+    // "already paid?" check inside it. If the user write fails, the status flip rolls
+    // back too, so a retry (or Razorpay's webhook) can still finish the job — the user
+    // is never left "charged but not subscribed". A concurrent request that loses the
+    // race sees the order as paid and falls through to the already-processed reply.
+    let user, expiresAt, alreadyProcessed = false
     const session = await mongoose.startSession()
     try {
       await session.withTransaction(async () => {
+        alreadyProcessed = false
+        const prevTx = await Transaction.findOneAndUpdate(
+          { orderId: razorpay_order_id, status: { $ne: 'paid' } },
+          { $set: { status: 'paid', paymentId: razorpay_payment_id } },
+          { new: false, session }
+        )
+        if (!prevTx) { alreadyProcessed = true; return }
+
         const currentUser = await User.findById(req.user._id).select('subscriptionExpiresAt').session(session).lean()
         expiresAt = extendPlanFrom(plan, currentUser?.subscriptionExpiresAt)
 
-        await Transaction.findOneAndUpdate(
-          { orderId: razorpay_order_id },
-          { $set: { status: 'paid', paymentId: razorpay_payment_id } },
-          { session }
-        )
         user = await User.findByIdAndUpdate(
           req.user._id,
           {
@@ -167,6 +150,7 @@ router.post('/verify', requireAuth, async (req, res, next) => {
               subscriptionStartedAt: new Date(),
               subscriptionExpiresAt: expiresAt,
               graceEndsAt:           null,
+              subscriptionCancelledAt: null,
             },
           },
           { new: true, session }
@@ -174,6 +158,19 @@ router.post('/verify', requireAuth, async (req, res, next) => {
       })
     } finally {
       session.endSession()
+    }
+
+    if (alreadyProcessed) {
+      // Already paid (the webhook beat us, or this is a retry).
+      const userFresh = await User.findById(req.user._id)
+      return res.json({
+        success:               true,
+        alreadyProcessed:      true,
+        isSubscribed:          userFresh?.isSubscriptionActive ?? req.user.isSubscriptionActive,
+        subscriptionStatus:    userFresh?.subscriptionStatus    ?? req.user.subscriptionStatus,
+        subscriptionPlan:      userFresh?.subscriptionPlan      ?? req.user.subscriptionPlan,
+        subscriptionExpiresAt: userFresh?.subscriptionExpiresAt ?? req.user.subscriptionExpiresAt,
+      })
     }
 
     emailPaymentSuccess(req.user.displayName || req.user.email, req.user.email, plan, expiresAt).catch(() => {})
@@ -298,6 +295,7 @@ router.post('/verify-subscription', requireAuth, async (req, res, next) => {
           razorpaySubscriptionId: razorpay_subscription_id,
           graceEndsAt:            null,
           trialEndsAt:            null,
+          subscriptionCancelledAt: null,
         },
       },
       { new: true }
@@ -406,6 +404,11 @@ router.post('/webhook', async (req, res, next) => {
 
         // Atomic upsert — captures the pre-update status in one round-trip.
         // new:false returns the doc as it was BEFORE the update (or null on insert).
+        // Status flip and subscription grant share one transaction: if the user write
+        // fails, the flip rolls back and Razorpay's retry can finish the job.
+        const session = await mongoose.startSession()
+        try {
+        await session.withTransaction(async () => {
         const prevTx = await Transaction.findOneAndUpdate(
           { orderId: entity.order_id },
           {
@@ -428,7 +431,7 @@ router.post('/webhook', async (req, res, next) => {
               paymentId: entity.id,
             },
           },
-          { upsert: true, new: false }
+          { upsert: true, new: false, session }
         )
 
         if (prevTx?.status !== 'paid') {
@@ -439,8 +442,13 @@ router.post('/webhook', async (req, res, next) => {
               subscriptionStartedAt: new Date(),
               subscriptionExpiresAt: extendPlanFrom(plan, user.subscriptionExpiresAt),
               graceEndsAt:           null,
+              subscriptionCancelledAt: null,
             },
-          })
+          }, { session })
+        }
+        })
+        } finally {
+          session.endSession()
         }
         break
       }
@@ -523,6 +531,7 @@ router.post('/webhook', async (req, res, next) => {
             subscriptionExpiresAt:  expiresAt,
             razorpaySubscriptionId: entity.id,
             graceEndsAt:            null,
+            subscriptionCancelledAt: null,
           },
         })
         break
@@ -547,12 +556,19 @@ router.post('/webhook', async (req, res, next) => {
         const entity = event.payload.subscription.entity
         const { userId } = entity.notes || {}
         if (!userId) break
+        const u = await User.findById(userId).select('subscriptionStatus subscriptionExpiresAt')
+        if (u?.subscriptionStatus === 'active' && u.subscriptionExpiresAt && u.subscriptionExpiresAt > new Date()) {
+          // Renewal has stopped, but the period they paid for still runs.
+          await User.findByIdAndUpdate(userId, { $set: { subscriptionCancelledAt: new Date(), razorpaySubscriptionId: null } })
+          break
+        }
         await User.findByIdAndUpdate(userId, {
           $set: {
-            subscriptionStatus:     'lapsed',
-            subscriptionExpiresAt:  null,
-            graceEndsAt:            null,
-            razorpaySubscriptionId: null,
+            subscriptionStatus:      'lapsed',
+            subscriptionExpiresAt:   null,
+            graceEndsAt:             null,
+            razorpaySubscriptionId:  null,
+            subscriptionCancelledAt: null,
           },
         })
         break
@@ -604,15 +620,19 @@ router.post('/webhook', async (req, res, next) => {
 
 /**
  * POST /api/payments/cancel
- * Cancels the current user's active subscription immediately.
- * Attempts to cancel the recurring plan at Razorpay if one exists,
- * then marks the user as lapsed regardless of provider outcome.
+ * Stops renewal. A paying subscriber keeps access until the end of the period they
+ * already paid for; a trial or a lapsed-payment (grace) account ends straight away,
+ * since there is no paid time to protect. The recurring plan at Razorpay is cancelled
+ * best-effort either way.
  */
 router.post('/cancel', requireAuth, async (req, res, next) => {
   try {
-    const { subscriptionStatus, razorpaySubscriptionId } = req.user
+    const { subscriptionStatus, razorpaySubscriptionId, subscriptionExpiresAt, subscriptionCancelledAt } = req.user
     if (!['trial', 'active', 'grace'].includes(subscriptionStatus)) {
       return res.status(400).json({ error: 'No active subscription to cancel' })
+    }
+    if (subscriptionCancelledAt) {
+      return res.status(400).json({ error: 'Your subscription is already cancelled' })
     }
 
     // Best-effort provider cancellation — don't block on failure
@@ -625,13 +645,25 @@ router.post('/cancel', requireAuth, async (req, res, next) => {
       }
     }
 
+    const paidThrough = subscriptionStatus === 'active' && subscriptionExpiresAt && subscriptionExpiresAt > new Date()
+      ? subscriptionExpiresAt
+      : null
+
+    if (paidThrough) {
+      await User.findByIdAndUpdate(req.user._id, {
+        $set: { subscriptionCancelledAt: new Date(), razorpaySubscriptionId: null },
+      })
+      return res.json({ success: true, subscriptionStatus: 'active', accessUntil: paidThrough })
+    }
+
     await User.findByIdAndUpdate(req.user._id, {
       $set: {
-        subscriptionStatus:     'lapsed',
-        subscriptionExpiresAt:  null,
-        graceEndsAt:            null,
-        trialEndsAt:            null,
-        razorpaySubscriptionId: null,
+        subscriptionStatus:      'lapsed',
+        subscriptionExpiresAt:   null,
+        graceEndsAt:             null,
+        trialEndsAt:             null,
+        razorpaySubscriptionId:  null,
+        subscriptionCancelledAt: null,
       },
     })
 

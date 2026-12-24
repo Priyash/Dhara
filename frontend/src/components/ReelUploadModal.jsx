@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
+import useUnloadGuard from '../hooks/useUnloadGuard'
 import {
   X, Upload, Video, Hash, CheckCircle2, AlertTriangle,
   Loader2, Info, Play, Clock, AlignLeft, ImagePlus,
@@ -376,6 +377,7 @@ export default function ReelUploadModal({ onClose, onCreated, onReelReady }) {
   const validCount   = queue.filter((q) => !q.validError).length
   const invalidCount = queue.filter((q) =>  q.validError).length
   const isUploading  = phase === 'uploading'
+  useUnloadGuard(isUploading)
   const isComplete   = phase === 'complete'
 
   // XHR upload continues in the browser even after the modal unmounts —

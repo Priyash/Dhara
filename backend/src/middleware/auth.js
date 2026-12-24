@@ -19,7 +19,7 @@ export async function requireAuth(req, res, next) {
     // /me) perform their own targeted queries.
     const AUTH_SELECT = [
       '_id firebaseUid email emailVerified displayName photoURL lastLoginAt',
-      'subscriptionStatus subscriptionPlan subscriptionExpiresAt trialEndsAt graceEndsAt',
+      'subscriptionStatus subscriptionPlan subscriptionExpiresAt subscriptionCancelledAt trialEndsAt graceEndsAt',
       'isCreator creatorStatus creatorProfile creatorRejectionReason creatorRejectedAt',
       'creatorRejectionCount creatorReapplyAfter creatorTier',
     ].join(' ')

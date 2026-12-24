@@ -777,12 +777,13 @@ export default function CreatorStudio() {
       const data = await listCreatorContent(params)
       // API returns a paginated shape { items, total, ... } — extract the array
       setSubmissions(Array.isArray(data) ? data : (data.items ?? []))
-    } catch {
-      setSubmissions([])
+    } catch (err) {
+      // keep the previous list on a failed refresh instead of showing a false "nothing yet"
+      showToast({ type: 'error', message: err?.message || 'Could not load your submissions.' })
     } finally {
       setListLoading(false)
     }
-  }, [])
+  }, [showToast])
 
   useEffect(() => {
     if (authLoading) return
@@ -797,24 +798,26 @@ export default function CreatorStudio() {
     try {
       const data = await getCreatorAnalytics()
       setAnalytics(data)
-    } catch {
+    } catch (err) {
       setAnalytics(null)
+      showToast({ type: 'error', message: err?.message || 'Could not load analytics.' })
     } finally {
       setAnalyticsLoading(false)
     }
-  }, [])
+  }, [showToast])
 
   const loadRevenueData = useCallback(async () => {
     setRevenueLoading(true)
     try {
       const data = await getCreatorRevenue()
       setRevenue(data)
-    } catch {
+    } catch (err) {
       setRevenue(null)
+      showToast({ type: 'error', message: err?.message || 'Could not load revenue.' })
     } finally {
       setRevenueLoading(false)
     }
-  }, [])
+  }, [showToast])
 
   const loadPayoutDetails = async () => {
     setPayoutDetailsBusy(true); setPayoutDetailsError('')
@@ -857,12 +860,12 @@ export default function CreatorStudio() {
       ])
       setReels(Array.isArray(reelData) ? reelData : (reelData.items ?? []))
       if (analyticsData) setReelAnalytics(analyticsData)
-    } catch {
-      setReels([])
+    } catch (err) {
+      showToast({ type: 'error', message: err?.message || 'Could not load your reels.' })
     } finally {
       setReelsLoading(false)
     }
-  }, [])
+  }, [showToast])
 
   const handleTabSwitch = (tab) => {
     setActiveTab(tab)
@@ -2688,15 +2691,17 @@ export default function CreatorStudio() {
                   <p className={styles.reviewNote}>
                     Once submitted, your content will be reviewed by the Dhara team. You'll be able to see the status in your studio.
                   </p>
-                  {submitError && (
-                    <p className={styles.submitError}><AlertTriangle size={13} /> {submitError}</p>
-                  )}
                 </div>
               )}
             </div>
 
+            {/* Outside the scrolling body so it is always visible, whichever field is on screen */}
+            {submitError && (
+              <p className={styles.submitError} role="alert"><AlertTriangle size={13} /> {submitError}</p>
+            )}
+
             <div className={styles.modalFooter}>
-              <button className={styles.ghostBtn} onClick={() => step > 0 ? setStep(step - 1) : closeModal()}>
+              <button className={styles.ghostBtn} onClick={() => { setSubmitError(''); if (step > 0) setStep(step - 1); else closeModal() }}>
                 {step === 0 ? 'Cancel' : '← Back'}
               </button>
               {step < activeSteps.length - 1 ? (

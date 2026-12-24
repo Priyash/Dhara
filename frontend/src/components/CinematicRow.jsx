@@ -57,7 +57,7 @@ export default function CinematicRow({ title, eyebrow, items, onCardClick, onSee
                 aria-label={label}
               >
                 {imgUrl
-                  ? <img src={imgUrl} alt={label} className={styles.img} />
+                  ? <img src={imgUrl} alt={label} className={styles.img} loading="lazy" decoding="async" />
                   : <div className={styles.imgFallback} />
                 }
                 <div className={styles.overlay} />

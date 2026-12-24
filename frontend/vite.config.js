@@ -52,7 +52,15 @@ export default defineConfig(({ mode }) => {
   }
 
   return {
-    plugins: [react()],
+    plugins: [
+      react(),
+      {
+        // Link previews (WhatsApp, X, LinkedIn) need absolute image URLs.
+        // Set VITE_SITE_URL (e.g. https://dhara.example) in the host's env; unset keeps relative paths.
+        name: 'site-url',
+        transformIndexHtml: (html) => html.replaceAll('__SITE_URL__', (process.env.VITE_SITE_URL || '').replace(/\/$/, '')),
+      },
+    ],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, './src'),

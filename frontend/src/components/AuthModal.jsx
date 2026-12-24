@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { X, Mail, Lock, Eye, EyeOff } from 'lucide-react'
 import { useStore } from '../store/useStore'
@@ -29,7 +29,7 @@ function friendlyError(code) {
 }
 
 export default function AuthModal() {
-  const { authMode, authRedirectPath, closeAuth, signIn, signUp, setAuthMode, runScreenTransition } = useStore()
+  const { authMode, authRedirectPath, closeAuth, signIn, signUp, setAuthMode, runScreenTransition, sendPasswordReset } = useStore()
   const navigate = useNavigate()
 
   const [email,    setEmail]    = useState('')
@@ -37,8 +37,31 @@ export default function AuthModal() {
   const [showPw,   setShowPw]   = useState(false)
   const [loading,  setLoading]  = useState(false)
   const [error,    setError]    = useState(null)
+  const [notice,   setNotice]   = useState('')
+  const [resetting, setResetting] = useState(false)
 
   const isSignUp = authMode === 'signup'
+
+  // Escape closes the dialog (unless a sign-in is mid-flight)
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape' && !loading) closeAuth() }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [closeAuth, loading])
+
+  const handleForgot = async () => {
+    setError(null); setNotice('')
+    if (!email.trim()) { setError('Type your email above first, then tap "Forgot password?".'); return }
+    setResetting(true)
+    try {
+      const sentTo = await sendPasswordReset(email)
+      setNotice(`If an account exists for ${sentTo}, a reset link is on its way. Check your spam folder too.`)
+    } catch (err) {
+      setError(err?.message || 'Could not send the reset link. Please try again.')
+    } finally {
+      setResetting(false)
+    }
+  }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -119,6 +142,7 @@ export default function AuthModal() {
                 onChange={(e) => setEmail(e.target.value)}
                 required
                 autoComplete="email"
+                autoFocus
               />
             </div>
           </div>
@@ -149,8 +173,15 @@ export default function AuthModal() {
             </div>
           </div>
 
-          {/* Error */}
-          {error && <p className={styles.error}>{error}</p>}
+          {!isSignUp && (
+            <button type="button" className={styles.forgot} onClick={handleForgot} disabled={resetting || loading}>
+              {resetting ? 'Sending…' : 'Forgot password?'}
+            </button>
+          )}
+
+          {/* Error / notice */}
+          {error && <p className={styles.error} role="alert">{error}</p>}
+          {notice && <p className={styles.notice} role="status">{notice}</p>}
 
           {/* Submit */}
           <button className={styles.submit} type="submit" disabled={loading}>

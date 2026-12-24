@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useEffect } from 'react'
 import { BadgeCheck, Mail, RefreshCw, ShieldAlert, X } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import styles from './VerifyEmailModal.module.css'
@@ -29,6 +29,12 @@ export default function VerifyEmailModal() {
     }
     return 'For account security, playback is available after email verification.'
   }, [verifyEmailIntent])
+
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') closeVerifyEmailGate() }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [closeVerifyEmailGate])
 
   const runResend = async () => {
     setNotice('')
