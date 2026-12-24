@@ -1,5 +1,5 @@
 import { Component, useEffect, lazy, Suspense } from 'react'
-import { Routes, Route, useLocation } from 'react-router-dom'
+import { Routes, Route, useLocation, useNavigationType } from 'react-router-dom'
 import { useStore } from './store/useStore'
 import Navbar from './components/Navbar'
 import Home from './pages/Home'
@@ -79,8 +79,20 @@ function PageFallback() {
   return <div className={styles.pageFallback} />
 }
 
+// A new page starts at the top. Back/forward (POP) is left to the browser.
+// Filter changes on the same page (?type=, ?filter=) keep the scroll position.
+function useScrollToTopOnNavigate() {
+  const { pathname } = useLocation()
+  const navType = useNavigationType()
+  useEffect(() => {
+    if (navType === 'POP') return
+    window.scrollTo(0, 0)
+  }, [pathname, navType])
+}
+
 function AnimatedRoutes() {
   const location = useLocation()
+  useScrollToTopOnNavigate()
   return (
     <ErrorBoundary resetKey={location.pathname}>
       <div key={location.key} className={styles.routePane}>

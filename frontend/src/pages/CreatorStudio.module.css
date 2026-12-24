@@ -3552,3 +3552,15 @@
   .stepLabel:not(.stepLabelActive) { display: none; }
   .stepLine { width: 14px; margin: 0 4px; }
 }
+
+/* Hint that more tabs sit off-screen on phones; padding keeps the last tab clear of the fade. */
+@media (max-width: 640px) {
+  .tabBarInner { padding-right: 32px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+}
+
+@media (max-width: 640px) {
+  .pipelineStrip { padding: 0 16px; }
+  .pipeline { flex-direction: column; align-items: flex-start; row-gap: 12px; }
+  .pipelineStage { width: 100%; }
+  .pipelineArrow { display: none; }
+}

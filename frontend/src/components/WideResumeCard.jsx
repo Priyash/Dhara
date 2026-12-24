@@ -44,7 +44,7 @@ function SingleCard({ item, onCardClick }) {
       <div className={styles.card} onClick={() => onCardClick?.(item)}>
         <div className={styles.backdrop}>
           {imgUrl
-            ? <img src={imgUrl} alt={title} className={styles.backdropImg} decoding="async" />
+            ? <img src={imgUrl} alt={title} className={styles.backdropImg} decoding="async" onError={(e) => { e.currentTarget.style.visibility = "hidden" }} />
             : <div className={styles.backdropFallback} />
           }
           <div className={styles.backdropFade} />
@@ -85,7 +85,7 @@ function ResumeThumb({ item, onCardClick }) {
       onKeyDown={(e) => e.key === 'Enter' && onCardClick?.(item)}>
       <div className={styles.thumbImg}>
         {imgUrl
-          ? <img src={imgUrl} alt={title} className={styles.thumbPoster} loading="lazy" decoding="async" />
+          ? <img src={imgUrl} alt={title} className={styles.thumbPoster} loading="lazy" decoding="async" onError={(e) => { e.currentTarget.style.visibility = "hidden" }} />
           : <div className={styles.thumbFallback} />
         }
         <div className={styles.thumbScrim} />

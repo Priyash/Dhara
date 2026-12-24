@@ -17,6 +17,7 @@ import { cloudinaryTransform } from '../services/cloudinary'
 import styles from './Watch.module.css'
 import { readStoredStreamSession, storeStreamSession, clearStreamSession } from '../utils/streamSession'
 import { progressId, progressKey, readLocalProgress, seedLocalProgress, findProgress, pickStartEpisode } from '../utils/progress'
+import useDocumentTitle from '../hooks/useDocumentTitle'
 
 const WATCH_STATE_WAIT_MS = 2500
 
@@ -42,6 +43,7 @@ export default function Watch() {
           subscriptionStatus, trialEndsAt, graceEndsAt, refreshProfile } = useStore()
 
   const [content,        setContent]       = useState(null)
+  useDocumentTitle(content?.title ? stripExtension(content.title) : null)
   const [hlsUrl,           setHlsUrl]          = useState(null)
   const [mp4Url,           setMp4Url]           = useState(null)
   const [sessionId,        setSessionId]        = useState(null)
@@ -678,7 +680,7 @@ export default function Watch() {
   )
 
   return (
-    <div className={`${styles.page} ${theaterMode ? styles.pageTheater : ''} ${showRail ? styles.pageWithRail : ''}`}>
+    <main className={`${styles.page} ${theaterMode ? styles.pageTheater : ''} ${showRail ? styles.pageWithRail : ''}`}>
       {showGraceBanner && (
         <div className={styles.tierBannerGrace}>
           Your subscription has expired — you're in a grace period until <strong>{formatExpiryDate(graceEndsAt)}</strong>.{' '}
@@ -848,6 +850,6 @@ export default function Watch() {
           </aside>
         )}
       </div>
-    </div>
+    </main>
   )
 }

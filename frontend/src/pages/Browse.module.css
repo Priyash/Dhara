@@ -544,3 +544,5 @@
 @media (min-width: 1920px) {
   .skeletonGrid  { padding: 36px 72px 80px; grid-template-columns: repeat(5, 1fr); gap: 18px; }
 }
+
+.sort:focus-visible { outline: 2px solid rgba(167,139,250,0.9); outline-offset: 2px; }

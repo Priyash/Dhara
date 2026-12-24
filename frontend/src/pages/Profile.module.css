@@ -1021,9 +1021,11 @@
     font-size: 26px;
   }
 
-  .statsBand {
-    grid-template-columns: 1fr;
-  }
+  /* Three compact tiles side by side instead of three tall stacked cards */
+  .statsBand { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .statBlock { padding: 12px 10px; }
+  .statValue { font-size: 24px; }
+  .statLabel, .statHint { font-size: 11px; line-height: 1.3; }
 
   .grid {
     grid-template-columns: repeat(2, 1fr);

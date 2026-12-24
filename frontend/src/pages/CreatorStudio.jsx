@@ -35,6 +35,7 @@ import styles from './CreatorStudio.module.css'
 import { isValidDuration } from '../utils/duration'
 import ReelUploadModal from '../components/ReelUploadModal'
 import ThumbnailVariantModal from '../components/ThumbnailVariantModal'
+import useDocumentTitle from '../hooks/useDocumentTitle'
 
 // ── Smooth Catmull-Rom area chart ─────────────────────────────────────────────
 function AreaChart({ data }) {
@@ -711,8 +712,9 @@ function StatusChip({ status }) {
 }
 
 export default function CreatorStudio() {
+  useDocumentTitle('Creator Studio')
   const navigate = useNavigate()
-  const { isLoggedIn, authLoading, isCreator, creatorStatus } = useStore()
+  const { isLoggedIn, authLoading, isCreator, creatorStatus, openAuth } = useStore()
 
   const [loading, setLoading]           = useState(true)
   const [dashData, setDashData]         = useState(null)
@@ -787,11 +789,11 @@ export default function CreatorStudio() {
 
   useEffect(() => {
     if (authLoading) return
-    if (!isLoggedIn) { navigate('/'); return }
+    if (!isLoggedIn) { openAuth('signin', '/creator-studio'); navigate('/'); return }
     if (!isCreator || creatorStatus !== 'approved') { navigate('/profile'); return }
     loadDash()
     loadSubmissions('all')
-  }, [authLoading, isLoggedIn, isCreator, creatorStatus, navigate, loadDash, loadSubmissions])
+  }, [authLoading, isLoggedIn, isCreator, creatorStatus, navigate, openAuth, loadDash, loadSubmissions])
 
   const loadAnalyticsData = useCallback(async () => {
     setAnalyticsLoading(true)
