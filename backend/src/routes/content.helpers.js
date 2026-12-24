@@ -9,6 +9,17 @@ export function isReplaceableSessionId(value) {
   return typeof value === 'string' && SESSION_ID_RE.test(value)
 }
 
+/**
+ * Decides whether a freshly created stream session may keep its slot.
+ * `firstSessions` are the user's live sessions oldest-first, already cut to the
+ * plan's limit. The count-then-create check in the stream route is racy: two
+ * simultaneous requests both see room and both insert. Re-checking after the
+ * insert, by age, lets exactly `max` of them survive.
+ */
+export function holdsStreamSlot(firstSessions, sessionId) {
+  return Array.isArray(firstSessions) && firstSessions.some((s) => s?.sessionId === sessionId)
+}
+
 const SUBTITLE_LANG_RE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/
 
 /** True for a short BCP-47 language code such as 'bn', 'en' or 'en-IN'. */

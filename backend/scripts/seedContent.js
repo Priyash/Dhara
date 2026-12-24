@@ -10,6 +10,7 @@ import '../src/config/env.js'
 import mongoose from 'mongoose'
 import { connectMongoDB } from '../src/config/mongodb.js'
 import { Content } from '../src/models/Content.js'
+import { assertSafeToWipe } from './lib/seedGuard.js'
 
 const force = process.argv.includes('--force')
 
@@ -18,6 +19,8 @@ const SEED_DATA = []
 await connectMongoDB()
 
 if (force) {
+  // --force deletes EVERY title. It must never run against a live catalogue.
+  try { assertSafeToWipe() } catch (err) { console.error(`[seed] ${err.message}`); process.exit(1) }
   const deleted = await Content.deleteMany({})
   console.log(`[seed] Cleared ${deleted.deletedCount} existing documents.`)
 } else {

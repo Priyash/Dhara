@@ -14,3 +14,25 @@ describe('isReplaceableSessionId', () => {
     }
   })
 })
+
+import { holdsStreamSlot } from '../src/routes/content.helpers.js'
+
+describe('holdsStreamSlot', () => {
+  const a = { sessionId: 'a' }, b = { sessionId: 'b' }
+
+  it('keeps the slot when this session is among the oldest `max`', () => {
+    assert.equal(holdsStreamSlot([a], 'a'), true)
+    assert.equal(holdsStreamSlot([a, b], 'b'), true)
+  })
+
+  it('loses the slot when older sessions fill the limit', () => {
+    // one-stream plan: the oldest session is `a`, so a racing `b` must back off
+    assert.equal(holdsStreamSlot([a], 'b'), false)
+  })
+
+  it('fails closed on bad input', () => {
+    assert.equal(holdsStreamSlot(null, 'a'), false)
+    assert.equal(holdsStreamSlot([], 'a'), false)
+    assert.equal(holdsStreamSlot([null], 'a'), false)
+  })
+})

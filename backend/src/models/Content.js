@@ -75,6 +75,7 @@ const contentSchema = new mongoose.Schema(
 
     isPublished:  { type: Boolean, default: false },
     isDeleted:    { type: Boolean, default: false },     // soft-delete — excluded from all public queries
+    isDemo:       { type: Boolean, default: false },     // fictional dev data from scripts/seedDemo.js; never set in production
     featuredOrder: { type: Number, default: 0 },          // admin-defined sort for featured row
 
     // Creator Studio

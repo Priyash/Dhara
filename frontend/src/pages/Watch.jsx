@@ -54,6 +54,7 @@ export default function Watch() {
   const [loading,          setLoading]          = useState(true)
   const [contentError,     setContentError]     = useState(null)   // null | 'notfound' | 'offline' | 'error'
   const [streamError,      setStreamError]      = useState(null)   // null | { kind, message }
+  const streamArgsRef = useRef({ epNumber: null, seNumber: null })     // episode the live session belongs to
   const [related,        setRelated]       = useState([])
   const [loadAttempt,    setLoadAttempt]   = useState(0)
   const [streamAttempt,  setStreamAttempt] = useState(0)
@@ -188,6 +189,7 @@ export default function Watch() {
     setMp4Url(null)
     setSessionId(null)
     setStreamError(null)
+    streamArgsRef.current = { epNumber, seNumber }
     fetchStreamUrl(id, epNumber, seNumber, readStoredStreamSession())
       .then(applyStream)
       .catch((err) => setStreamError(describeStreamError(err)))
@@ -200,14 +202,27 @@ export default function Watch() {
   useEffect(() => {
     if (!sessionId) return
     const interval = setInterval(() => {
-      sendStreamHeartbeat(sessionId).catch(() => {})
+      sendStreamHeartbeat(sessionId).catch((err) => {
+        // Network blips are retried on the next tick. 410 means the server freed
+        // this slot (device slept, or it was replaced): take a new one, and stop
+        // playback if the plan's screen limit is now used up elsewhere.
+        if (err?.status !== 410) return
+        const { epNumber, seNumber } = streamArgsRef.current
+        fetchStreamUrl(id, epNumber, seNumber, sessionId)
+          .then((res) => {
+            if (!res?.sessionId) return
+            storeStreamSession(res.sessionId)
+            setSessionId(res.sessionId)
+          })
+          .catch((e) => { setSessionId(null); setStreamError(describeStreamError(e)) })
+      })
     }, 60_000)
     return () => {
       clearInterval(interval)
       clearStreamSession(sessionId)
       endStreamSession(sessionId).catch(() => {})
     }
-  }, [sessionId])
+  }, [sessionId, id])
 
   // Recommendation events: play, 3-second view, 50% view, completion, skip.
   useEffect(() => {
